@@ -102,6 +102,8 @@ TRAIN_CONFIG=(
     train.train_iters=${TRAIN_ITERS}
     train.global_batch_size=${GLOBAL_BATCH_SIZE}
     train.micro_batch_size=${MICRO_BATCH_SIZE}
+    validation.eval_interval=0
+    validation.eval_iters=0
     rng.seed=5678
     scheduler.lr_warmup_iters=$(( TRAIN_ITERS / 10 ))
     scheduler.lr_decay_iters=${TRAIN_ITERS}
@@ -114,9 +116,21 @@ OPTIMIZER_CONFIG=(
 )
 
 # ===================================== Parallel Config =====================================
-TP=4
-PP=4
-CP=1
+# Values are ordered as: TP PP CP.
+# Add every new recipe here so its topology is explicit.
+declare -A RECIPE_PARALLEL_CONFIG=(
+    # BW1101 recipes
+    [qwen35_vl_27b_sft_16gpu_bw1101_bf16_config]="4 4 1"
+)
+
+PARALLEL_VALUES=${RECIPE_PARALLEL_CONFIG[${RECIPE}]:-}
+if [[ -z ${PARALLEL_VALUES} ]]; then
+    echo -e "${RED}ERROR: no parallel configuration for ${RECIPE}.${RESET}"
+    echo "Add it to RECIPE_PARALLEL_CONFIG before launching this recipe."
+    exit 1
+fi
+
+read -r TP PP CP <<< "${PARALLEL_VALUES}"
 
 PARALLEL_CONFIG=(
     model.tensor_model_parallel_size=${TP}
