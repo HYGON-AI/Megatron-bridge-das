@@ -1,5 +1,5 @@
 diff --git a/scripts/training/run_recipe.py b/scripts/training/run_recipe.py
-index 2e9457f..7366690 100755
+index 934b9e0f4ef7193a64d5fef6d8d617170f3e4c36..fbcd7b9076db464e0a64eaa8cb19273179525cb5 100755
 --- a/scripts/training/run_recipe.py
 +++ b/scripts/training/run_recipe.py
 @@ -123,6 +123,8 @@ from megatron.bridge.recipes.utils.dataset_utils import (  # noqa: E402
@@ -11,7 +11,7 @@ index 2e9457f..7366690 100755
  
  if TYPE_CHECKING:
      from megatron.bridge.training.config import ConfigContainer
-@@ -596,6 +598,8 @@ def main(argv: list[str] | None = None) -> None:
+@@ -606,6 +608,8 @@ def main(argv: list[str] | None = None) -> None:
      )
      step_func_name = _resolve_step_for_mode(step_func_name, args.mode)
      forward_step = load_forward_step(step_func_name, mode=step_mode)
@@ -22,7 +22,7 @@ index 2e9457f..7366690 100755
          mode=execution_mode,
 diff --git a/src/megatron/bridge/common.py b/src/megatron/bridge/common.py
 new file mode 100644
-index 0000000..c982ea9
+index 0000000000000000000000000000000000000000..c982ea958479075759ade89fc23e4a8fdc8cb66f
 --- /dev/null
 +++ b/src/megatron/bridge/common.py
 @@ -0,0 +1,94 @@

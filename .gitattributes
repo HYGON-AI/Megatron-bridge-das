@@ -1,3 +1,4 @@
-# Shell scripts are executed on Linux; keep LF line endings in the repository
-# regardless of the committer's platform (no dos2unix step required).
+# HCU scripts and patches are consumed on Linux, including Windows checkouts.
 *.sh text eol=lf
+# A unified diff uses a single space for empty context lines.
+*.patch text eol=lf whitespace=-blank-at-eol,-blank-at-eof

@@ -1,5 +1,5 @@
 diff --git a/3rdparty/Megatron-LM/megatron/core/fusions/fused_mhc_kernels.py b/3rdparty/Megatron-LM/megatron/core/fusions/fused_mhc_kernels.py
-index a6de8bffc..d9cc32285 100644
+index b288190a4f06c168b82084048a77ded38de59c52..92486dce31c19274aa50000d8b9ba62428549d50 100644
 --- a/3rdparty/Megatron-LM/megatron/core/fusions/fused_mhc_kernels.py
 +++ b/3rdparty/Megatron-LM/megatron/core/fusions/fused_mhc_kernels.py
 @@ -84,6 +84,23 @@ except ImportError:
@@ -38,7 +38,7 @@ index a6de8bffc..d9cc32285 100644
  def _validate_mhc_backend(backend: MHCBackend) -> None:
      """Validate an explicit mHC backend policy before dispatch."""
      if backend not in _VALID_MHC_BACKENDS:
-@@ -2950,6 +2972,8 @@ def fused_sinkhorn(
+@@ -2954,6 +2976,8 @@ def fused_sinkhorn(
      """Project logits according to the configured backend policy."""
      _validate_mhc_backend(backend)
      triton_sinkhorn = _get_triton_sinkhorn(backend)
@@ -47,7 +47,7 @@ index a6de8bffc..d9cc32285 100644
      if triton_sinkhorn is not None:
          return triton_sinkhorn(input_logits, num_iterations, eps)
      if _backend_uses_cutile(backend):
-@@ -2960,6 +2984,8 @@ def fused_sinkhorn(
+@@ -2964,6 +2988,8 @@ def fused_sinkhorn(
  def fused_h_aggregate(x: Tensor, h_pre: Tensor, *, backend: MHCBackend = "auto") -> Tensor:
      """Aggregate n streams into one according to the configured backend policy."""
      _validate_mhc_backend(backend)
@@ -56,7 +56,7 @@ index a6de8bffc..d9cc32285 100644
      if _backend_uses_triton(backend) or _backend_uses_cutile(backend):
          return FusedHAggregate.apply(x, h_pre, backend)
      return native_h_aggregate(x, h_pre)
-@@ -2976,6 +3002,8 @@ def fused_h_post_bda(
+@@ -2980,6 +3006,8 @@ def fused_h_post_bda(
  ) -> Tensor:
      """Compute H_res.T @ residual + H_post * (x + bias) using the backend policy."""
      _validate_mhc_backend(backend)
@@ -65,7 +65,7 @@ index a6de8bffc..d9cc32285 100644
      if _backend_uses_triton(backend) or _backend_uses_cutile(backend):
          return FusedHPostBDA.apply(h_res, original_residual, h_post, x, bias, backend)
      return native_h_post_bda(h_res, original_residual, h_post, x, bias)
-@@ -2996,6 +3024,10 @@ def fused_proj_rms_compute_h(
+@@ -3000,6 +3028,10 @@ def fused_proj_rms_compute_h(
  ) -> Tuple[Tensor, Tensor, Tensor, Tensor]:
      """Compute projection, RMS norm, and H outputs using the backend policy."""
      _validate_mhc_backend(backend)

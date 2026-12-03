@@ -1,5 +1,5 @@
 diff --git a/src/megatron/bridge/models/conversion/auto_bridge.py b/src/megatron/bridge/models/conversion/auto_bridge.py
-index 04d12c20f..e1a301400 100644
+index 802a5392317cb43247e49fa789a8acf5d1c00ce1..551ba4330f136ffe81276c6242ff4e067fab785c 100644
 --- a/src/megatron/bridge/models/conversion/auto_bridge.py
 +++ b/src/megatron/bridge/models/conversion/auto_bridge.py
 @@ -46,6 +46,7 @@ from safetensors.torch import save_file
@@ -10,7 +10,7 @@ index 04d12c20f..e1a301400 100644
  from megatron.bridge.models.conversion import model_bridge
  from megatron.bridge.models.conversion.model_bridge import (
      HFWeightTuple,
-@@ -677,6 +678,14 @@ class AutoBridge(Generic[MegatronModelT]):
+@@ -686,6 +687,14 @@ class AutoBridge(Generic[MegatronModelT]):
              >>> bridge = AutoBridge.from_hf_pretrained("/path/to/model")
          """
  

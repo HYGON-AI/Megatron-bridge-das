@@ -1,25 +1,8 @@
-diff --git a/3rdparty/Megatron-LM/megatron/core/utils.py b/3rdparty/Megatron-LM/megatron/core/utils.py
-index 6bb7955d8..399dc83ad 100644
---- a/3rdparty/Megatron-LM/megatron/core/utils.py
-+++ b/3rdparty/Megatron-LM/megatron/core/utils.py
-@@ -556,9 +556,9 @@ def _missing_cudnn_dsa_kernel_dependencies() -> List[str]:
-     except ImportError:
-         missing.append("flash_mla")
-     try:
--        from cudnn import DSA  # noqa: F401
-+        from hip_dsa import DSA as _ns  # noqa: F401
-     except ImportError:
--        missing.append("cudnn-frontend DSA (nvidia-cudnn-frontend[cutedsl])")
-+        missing.append("HIP DSA (hip_dsa)")
-     return missing
- 
- 
-
 diff --git a/3rdparty/Megatron-LM/megatron/core/transformer/experimental_attention_variant/csa_utils/fused_sparse_attention.py b/3rdparty/Megatron-LM/megatron/core/transformer/experimental_attention_variant/csa_utils/fused_sparse_attention.py
-index 0d0009fc4..8b43c68f6 100644
+index 2d35b55e9b247aa4d514db28338adabb3833435f..208e78afd8ee519ec49fef5fd3d41813eefc15ef 100644
 --- a/3rdparty/Megatron-LM/megatron/core/transformer/experimental_attention_variant/csa_utils/fused_sparse_attention.py
 +++ b/3rdparty/Megatron-LM/megatron/core/transformer/experimental_attention_variant/csa_utils/fused_sparse_attention.py
-@@ -128,19 +128,26 @@ def _csa_fwd_flash_mla(
+@@ -130,19 +130,26 @@ def _csa_fwd_flash_mla(
              attn_sink = attn_sink_padded
  
      with torch.cuda.nvtx.range("flash_mla_sparse_fwd"):
@@ -53,7 +36,7 @@ index 0d0009fc4..8b43c68f6 100644
              out, _max_logits, lse = res
              lse_indexer = None
  
-@@ -161,16 +168,19 @@ def _csa_fwd_flash_mla(
+@@ -163,16 +170,19 @@ def _csa_fwd_flash_mla(
  
  
  def _ensure_dsa_namespace():
@@ -77,9 +60,8 @@ index 0d0009fc4..8b43c68f6 100644
          ) from e
      _DSA = _ns
  
-
 diff --git a/3rdparty/Megatron-LM/megatron/core/transformer/experimental_attention_variant/dsa_cudnn_kernels.py b/3rdparty/Megatron-LM/megatron/core/transformer/experimental_attention_variant/dsa_cudnn_kernels.py
-index 82578b0ee..774b38fa0 100644
+index 82578b0eeb623abe134bbd5e86e011afcb62650d..774b38fa04f03884b700eff2ce290499834654ff 100644
 --- a/3rdparty/Megatron-LM/megatron/core/transformer/experimental_attention_variant/dsa_cudnn_kernels.py
 +++ b/3rdparty/Megatron-LM/megatron/core/transformer/experimental_attention_variant/dsa_cudnn_kernels.py
 @@ -906,15 +906,15 @@ def _dsa_fwd_flash_mla(
@@ -128,4 +110,20 @@ index 82578b0ee..774b38fa0 100644
 +            "hip_dsa DSA namespace not available. Install the hip_dsa package."
          ) from e
      _cudnn_dsa = _ns
+ 
+diff --git a/3rdparty/Megatron-LM/megatron/core/utils.py b/3rdparty/Megatron-LM/megatron/core/utils.py
+index eb2bb05d276d90ab74c4d9b708dc0b80874638f3..27cd4104381010f66a4e3044b67d6d4faec9d5ab 100644
+--- a/3rdparty/Megatron-LM/megatron/core/utils.py
++++ b/3rdparty/Megatron-LM/megatron/core/utils.py
+@@ -555,9 +555,9 @@ def _missing_cudnn_dsa_kernel_dependencies() -> List[str]:
+     except ImportError:
+         missing.append("flash_mla")
+     try:
+-        from cudnn import DSA  # noqa: F401
++        from hip_dsa import DSA as _ns  # noqa: F401
+     except ImportError:
+-        missing.append("cudnn-frontend DSA (nvidia-cudnn-frontend[cutedsl])")
++        missing.append("HIP DSA (hip_dsa)")
+     return missing
+ 
  
