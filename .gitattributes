@@ -1,3 +1,0 @@
-# Shell scripts are executed on Linux; keep LF line endings in the repository
-# regardless of the committer's platform (no dos2unix step required).
-*.sh text eol=lf

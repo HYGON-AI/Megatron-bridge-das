@@ -1,8 +1,8 @@
 diff --git a/scripts/training/run_recipe.py b/scripts/training/run_recipe.py
-index 2e9457f..cf160d7 100755
+index 934b9e0f4ef7193a64d5fef6d8d617170f3e4c36..bedbe943f73c2e795a0ee0b9aac86243e3bbe5b3 100755
 --- a/scripts/training/run_recipe.py
 +++ b/scripts/training/run_recipe.py
-@@ -515,6 +515,10 @@ def parse_args(argv: list[str] | None = None) -> tuple[argparse.Namespace, list[
+@@ -525,6 +525,10 @@ def parse_args(argv: list[str] | None = None) -> tuple[argparse.Namespace, list[
  
  def main(argv: list[str] | None = None) -> None:
      """Load, configure, and execute one library or benchmark recipe."""
@@ -15,7 +15,7 @@ index 2e9457f..cf160d7 100755
      # logger paths from the mounted Bridge checkout instead.
 diff --git a/src/megatron/bridge/profiler_annotate.py b/src/megatron/bridge/profiler_annotate.py
 new file mode 100644
-index 0000000..c8d70e4
+index 0000000000000000000000000000000000000000..c8d70e42bb0099468e0523134e6b291744beae4b
 --- /dev/null
 +++ b/src/megatron/bridge/profiler_annotate.py
 @@ -0,0 +1,201 @@

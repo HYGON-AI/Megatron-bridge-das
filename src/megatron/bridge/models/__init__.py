@@ -15,6 +15,9 @@
 # Import model providers for easy access
 import importlib.util
 
+from packaging.version import Version as _Version
+from transformers import __version__ as _transformers_version
+
 
 _BAGEL_EXPORTS = []
 if (
@@ -61,6 +64,11 @@ from megatron.bridge.models.diffusion_gemma import (
 )
 from megatron.bridge.models.ernie import (
     Ernie45Bridge,
+    Ernie55Bridge,
+    Ernie55Config,
+    Ernie55ModelBuilder,
+    Ernie55ModelConfig,
+    Ernie55TransformerConfig,
 )
 from megatron.bridge.models.ernie_vl import (
     Ernie45VLBridge,
@@ -128,10 +136,16 @@ from megatron.bridge.models.hybrid import (
     HybridModelConfig,
     HybridModelProvider,
 )
+
+
+_INKLING_EXPORTS = []
+if _Version(_transformers_version) >= _Version("5.23"):
+    from megatron.bridge.models.inkling import Inkling2Bridge, Inkling2ModelConfig
+
+    _INKLING_EXPORTS = ["Inkling2Bridge", "Inkling2ModelConfig"]
 from megatron.bridge.models.kimi import (
     KimiK2Bridge,
     KimiK3Bridge,
-    KimiK3ModelProvider,
 )
 from megatron.bridge.models.kimi_vl import (
     KimiK25VLBridge,
@@ -148,6 +162,7 @@ from megatron.bridge.models.mimo_v2_flash import (
     MiMoV2FlashBridge,
     MiMoV2FlashModelProvider,
 )
+from megatron.bridge.models.minicpmo import MiniCPMOBridge, MiniCPMOModelConfig
 from megatron.bridge.models.minimax_m2 import (
     MiniMaxM2Bridge,
 )
@@ -195,6 +210,10 @@ from megatron.bridge.models.nemotronh import (
 from megatron.bridge.models.olmoe import (
     OlMoEBridge,
     OlMoEModelProvider,
+)
+from megatron.bridge.models.qwen import (
+    Qwen4ExpBridge,
+    Qwen4ExpTextBridge,
 )
 from megatron.bridge.models.qwen3_asr import (
     Qwen3ASRBridge,
@@ -253,6 +272,8 @@ from megatron.bridge.models.t5_provider import T5ModelProvider
 
 __all__ = [
     "AutoBridge",
+    "MiniCPMOBridge",
+    "MiniCPMOModelConfig",
     "MegatronMappingRegistry",
     "MegatronModelBridge",
     "ColumnParallelMapping",
@@ -268,6 +289,11 @@ __all__ = [
     "DeepSeekV3Bridge",
     # ERNIE Text-Only Models
     "Ernie45Bridge",
+    "Ernie55Bridge",
+    "Ernie55Config",
+    "Ernie55ModelBuilder",
+    "Ernie55ModelConfig",
+    "Ernie55TransformerConfig",
     # ERNIE VL Models
     "Ernie45VLBridge",
     "Ernie45VLModel",
@@ -295,7 +321,6 @@ __all__ = [
     "HybridModelProvider",
     "KimiK2Bridge",
     "KimiK3Bridge",
-    "KimiK3ModelProvider",
     "KimiK25VLModel",
     "KimiK25VLBridge",
     "KimiK25VLModelConfig",
@@ -351,6 +376,8 @@ __all__ = [
     "Qwen3VLMoEModelProvider",
     "Qwen3VLBridge",
     "Qwen3VLMoEBridge",
+    "Qwen4ExpBridge",
+    "Qwen4ExpTextBridge",
     "Qwen35VLBridge",
     "Qwen35TokenClassificationBridge",
     "Qwen35TokenClassificationModelProvider",
@@ -407,3 +434,5 @@ __all__ = [
     "ExaoneMoeBridge",
     "ExaoneMoeModelProvider",
 ] + _BAGEL_EXPORTS
+
+__all__ += _INKLING_EXPORTS

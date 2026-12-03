@@ -24,9 +24,11 @@ from megatron.core.activations import squared_relu
 from transformers.configuration_utils import PretrainedConfig
 
 from megatron.bridge.models import AutoBridge
+from megatron.bridge.models.conversion.auto_bridge import _drop_readonly_config_properties
 from megatron.bridge.models.conversion.model_bridge import MegatronModelBridge
 from megatron.bridge.models.conversion.param_mapping import AutoMapping, QKVMapping
 from megatron.bridge.models.conversion.quant_mapping import AmaxFanoutMapping, AmaxMapping
+from megatron.bridge.models.conversion.utils import conform_config_to_reference
 from megatron.bridge.models.hf_pretrained.causal_lm import PreTrainedCausalLM
 from megatron.bridge.models.hybrid import BridgeHybridModelConfig
 from megatron.bridge.models.hybrid.hybrid_provider import HybridModelProvider
@@ -576,6 +578,36 @@ class TestNemotronHBridgeTokenizerKwargs:
 class TestNemotronHBridgeMegatronToHFConfig:
     """Test Megatron provider config export for Nemotron-H."""
 
+    @pytest.mark.parametrize("saved_pattern,separate_mtp", [("M*|E-/-M/-M", None), ("M*|E-", "-M")])
+    def test_checkpoint_layout_overrides_native_reference(self, tmp_path, saved_pattern, separate_mtp):
+        from transformers import NemotronHConfig
+
+        provider = SimpleNamespace(
+            hybrid_layer_pattern=saved_pattern, mtp_num_layers=2, mtp_hybrid_override_pattern=separate_mtp
+        )
+        reference = NemotronHConfig(hybrid_override_pattern="ME" * 6, mtp_hybrid_override_pattern="*E")
+        mapped = NemotronHBridge.megatron_to_hf_config(provider)
+        projected = conform_config_to_reference(mapped, reference.to_dict())
+        rebuilt = NemotronHConfig(**_drop_readonly_config_properties(projected, NemotronHConfig))
+        rebuilt.save_pretrained(tmp_path)
+
+        loaded = NemotronHConfig.from_pretrained(tmp_path)
+        assert loaded.num_hidden_layers == 4
+        assert loaded.hybrid_override_pattern == "M*E-"
+        assert loaded.num_nextn_predict_layers == 2
+        assert loaded.mtp_hybrid_override_pattern == "-M"
+
+        legacy = {"hybrid_override_pattern": "ME" * 6, "mtp_hybrid_override_pattern": "*E"}
+        assert conform_config_to_reference(mapped, legacy) == {
+            "hybrid_override_pattern": "M*E-",
+            "mtp_hybrid_override_pattern": "-M",
+        }
+
+    def test_missing_checkpoint_layout_keeps_reference_fields(self):
+        mapped = NemotronHBridge.megatron_to_hf_config(SimpleNamespace(mtp_num_layers=0))
+        assert "layers_block_type" not in mapped
+        assert "mtp_layers_block_type" not in mapped
+
     def test_megatron_to_hf_config_splits_unified_mtp_pattern(self):
         """Export HF hybrid_override_pattern without Megatron's unified MTP separator."""
         provider = SimpleNamespace(
@@ -649,12 +681,14 @@ class TestNemotronHBridgeMegatronToHFConfig:
         provider = SimpleNamespace(
             hybrid_layer_pattern="MEME",
             mtp_num_layers=0,
+            mtp_hybrid_override_pattern="*E",
             mtp_use_repeated_layer=False,
         )
 
         hf_cfg = NemotronHBridge.megatron_to_hf_config(provider)
 
         assert hf_cfg["num_nextn_predict_layers"] == 0
+        assert "mtp_layers_block_type" not in hf_cfg
 
     def test_megatron_to_hf_config_rejects_unknown_main_pattern_characters(self):
         """Preserve validation for unknown main hybrid_override_pattern characters."""
@@ -685,6 +719,43 @@ class TestNemotronHBridgeMegatronToHFConfig:
 
         with pytest.raises(ValueError, match="All MTP patterns in hybrid_override_pattern must be identical"):
             NemotronHBridge.megatron_to_hf_config(provider)
+
+    def test_megatron_to_hf_config_dense_checkpoint_builds_hf_config(self):
+        """A dense provider without MoE sizes yields a constructible HF config with reference MoE sizes."""
+        from transformers import NemotronHConfig
+
+        reference = NemotronHConfig().to_dict()
+        provider = SimpleNamespace(
+            num_moe_experts=None,
+            moe_ffn_hidden_size=None,
+            moe_shared_expert_intermediate_size=None,
+            moe_router_topk_scaling_factor=None,
+        )
+
+        hf_cfg = NemotronHBridge.megatron_to_hf_config(provider)
+        config_dict = _drop_readonly_config_properties(conform_config_to_reference(hf_cfg, reference), NemotronHConfig)
+        config = NemotronHConfig(**config_dict)
+
+        assert config.n_routed_experts == reference["n_routed_experts"]
+        assert config.moe_intermediate_size == reference["moe_intermediate_size"]
+        assert config.moe_shared_expert_intermediate_size == reference["moe_shared_expert_intermediate_size"]
+        assert config.routed_scaling_factor == reference["routed_scaling_factor"]
+
+    def test_megatron_to_hf_config_keeps_moe_sizes(self):
+        """MoE sizes set on the provider are exported unchanged."""
+        provider = SimpleNamespace(
+            num_moe_experts=16,
+            moe_ffn_hidden_size=512,
+            moe_shared_expert_intermediate_size=1024,
+            moe_router_topk_scaling_factor=2.5,
+        )
+
+        hf_cfg = NemotronHBridge.megatron_to_hf_config(provider)
+
+        assert hf_cfg["n_routed_experts"] == 16
+        assert hf_cfg["moe_intermediate_size"] == 512
+        assert hf_cfg["moe_shared_expert_intermediate_size"] == 1024
+        assert hf_cfg["routed_scaling_factor"] == 2.5
 
 
 class TestAutoBridgeIntegration:

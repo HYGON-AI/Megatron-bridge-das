@@ -1,5 +1,5 @@
 diff --git a/scripts/conversion/arguments.py b/scripts/conversion/arguments.py
-index a47e2f5..19bf764 100644
+index bce55dde4047c900d2f45f069f315cb4275d2207..35211304615efd0ca53d4128d8ac9f9d520b8fd5 100644
 --- a/scripts/conversion/arguments.py
 +++ b/scripts/conversion/arguments.py
 @@ -30,6 +30,43 @@ from slurm_wait import MIN_POLL_INTERVAL, slurm_poll_interval  # noqa: E402
@@ -95,7 +95,7 @@ index a47e2f5..19bf764 100644
  
  
  def _add_roundtrip_arguments(parser: argparse.ArgumentParser, *, include_execution: bool) -> None:
-@@ -344,6 +404,19 @@ Examples:
+@@ -358,6 +418,19 @@ Examples:
      return parser
  
  
@@ -115,14 +115,14 @@ index a47e2f5..19bf764 100644
  def conversion_worker_args(args: argparse.Namespace) -> list[str]:
      """Serialize parsed conversion options for the in-job worker.
  
-@@ -426,4 +499,5 @@ def conversion_worker_args(args: argparse.Namespace) -> list[str]:
-         worker_args.extend(["--save-every-n-ranks", str(args.save_every_n_ranks)])
-         if args.export_weight_dtype is not None:
+@@ -442,4 +515,5 @@ def conversion_worker_args(args: argparse.Namespace) -> list[str]:
              worker_args.extend(["--export-weight-dtype", args.export_weight_dtype])
+         if args.quantized_export is not None:
+             worker_args.append("--quantized-export" if args.quantized_export else "--no-quantized-export")
 +    _append_moe_overrides(args, worker_args)
      return worker_args
 diff --git a/scripts/conversion/convert.sh b/scripts/conversion/convert.sh
-index 7d44ede..5a2926a 100755
+index 7d44ede378cae8daad674f2f19f9ace786caa1f3..5a2926a8a01584852e1e4ef631ee5d1567994fae 100755
 --- a/scripts/conversion/convert.sh
 +++ b/scripts/conversion/convert.sh
 @@ -42,16 +42,13 @@ if [[ ${expect_executor_value} == true ]]; then
@@ -151,10 +151,10 @@ index 7d44ede..5a2926a 100755
 -exec uv run "${UV_ARGS[@]}" python "${SCRIPT_DIR}/setup_conversion.py" "$@"
 +exec "${PYTHON_BIN}" "${SCRIPT_DIR}/setup_conversion.py" "$@"
 diff --git a/scripts/conversion/gpu_backend.py b/scripts/conversion/gpu_backend.py
-index 2fe612a..dd059f3 100644
+index 3d63196e92f9501f6b7cba293800441981a9f798..c110d850e097124c22b4b9613e3b9964e644af63 100644
 --- a/scripts/conversion/gpu_backend.py
 +++ b/scripts/conversion/gpu_backend.py
-@@ -257,6 +257,7 @@ def import_checkpoint(
+@@ -274,6 +274,7 @@ def import_checkpoint(
      distributed_timeout_minutes: int | None,
      overwrite: bool,
      text_only: bool = False,
@@ -162,7 +162,7 @@ index 2fe612a..dd059f3 100644
  ) -> None:
      """Import a Hugging Face model into a distributed Megatron checkpoint.
  
-@@ -292,7 +293,9 @@ def import_checkpoint(
+@@ -309,7 +310,9 @@ def import_checkpoint(
      )
      if _uses_model_builder(bridge):
          model_config = bridge.get_model_config()
@@ -173,7 +173,7 @@ index 2fe612a..dd059f3 100644
          _maybe_generate_pipeline_layout(bridge, model_config, pp)
          megatron_model = bridge.get_model(
              model_config,
-@@ -301,7 +304,9 @@ def import_checkpoint(
+@@ -318,7 +321,9 @@ def import_checkpoint(
          )
      else:
          model_provider = bridge.to_megatron_provider(load_weights=True)
@@ -184,15 +184,15 @@ index 2fe612a..dd059f3 100644
          _maybe_generate_pipeline_layout(bridge, model_provider, pp)
          model_provider.finalize()
          model_provider.initialize_model_parallel(seed=0, create_gloo_process_groups=False)
-@@ -339,6 +344,7 @@ def export_checkpoint(
-     export_weight_dtype: str | None,
+@@ -357,6 +362,7 @@ def export_checkpoint(
      overwrite: bool,
+     quantized_export: bool | None = None,
      use_cpu: bool = False,
 +    moe_overrides: dict[str, object] | None = None,
  ) -> None:
      """Export a distributed Megatron checkpoint to Hugging Face format.
  
-@@ -399,7 +405,16 @@ def export_checkpoint(
+@@ -419,7 +425,16 @@ def export_checkpoint(
      bridge.hf_pretrained.config = checkpoint_config_bridge.hf_pretrained
      if _uses_model_builder(bridge):
          model_config = bridge.get_model_config()
@@ -210,7 +210,7 @@ index 2fe612a..dd059f3 100644
          _maybe_restore_pipeline_layout(bridge, model_config, megatron_path, pp)
          resolved_pipeline_layout = model_config.pipeline_model_parallel_layout
          model_config.finalize()
-@@ -407,7 +422,16 @@ def export_checkpoint(
+@@ -427,7 +442,16 @@ def export_checkpoint(
          bridge._get_or_initialize_pg_collection(model_config.transformer)
      else:
          model_provider = bridge.to_megatron_provider(load_weights=False)
@@ -229,7 +229,7 @@ index 2fe612a..dd059f3 100644
          resolved_pipeline_layout = model_provider.pipeline_model_parallel_layout
          model_provider.finalize()
 diff --git a/scripts/conversion/run_conversion.py b/scripts/conversion/run_conversion.py
-index 5262dd5..6ba5816 100755
+index 897acbbfc6925aee0fbba9b29a3406da4839f152..e26dd2ada7e115e52037f9c6cab0bed286986ccd 100755
 --- a/scripts/conversion/run_conversion.py
 +++ b/scripts/conversion/run_conversion.py
 @@ -60,6 +60,11 @@ def _validate_args(args: argparse.Namespace) -> None:
@@ -244,8 +244,8 @@ index 5262dd5..6ba5816 100755
      if args.command == "export":
          if args.save_every_n_ranks < 1:
              raise ValueError("--save-every-n-ranks must be at least 1.")
-@@ -76,6 +81,25 @@ def _validate_args(args: argparse.Namespace) -> None:
-             raise ValueError("--export-weight-dtype requires distributed CPU export or the GPU backend.")
+@@ -78,6 +83,25 @@ def _validate_args(args: argparse.Namespace) -> None:
+             raise ValueError("--quantized-export requires distributed CPU export or the GPU backend.")
  
  
 +def _moe_overrides(args: argparse.Namespace) -> dict[str, object]:
@@ -270,7 +270,7 @@ index 5262dd5..6ba5816 100755
  def _run_import(args: argparse.Namespace) -> None:
      """Dispatch an import to the selected backend."""
      if args.bagel_repo is not None:
-@@ -111,6 +135,7 @@ def _run_import(args: argparse.Namespace) -> None:
+@@ -113,6 +137,7 @@ def _run_import(args: argparse.Namespace) -> None:
          etp=args.etp,
          low_memory_save=args.low_memory_save,
          distributed_timeout_minutes=args.distributed_timeout_minutes,
@@ -278,16 +278,16 @@ index 5262dd5..6ba5816 100755
      )
  
  
-@@ -145,6 +170,7 @@ def _run_export(args: argparse.Namespace) -> None:
-         distributed_timeout_minutes=args.distributed_timeout_minutes,
+@@ -148,6 +173,7 @@ def _run_export(args: argparse.Namespace) -> None:
          export_weight_dtype=args.export_weight_dtype,
+         quantized_export=args.quantized_export,
          use_cpu=distributed_cpu,
 +        moe_overrides=_moe_overrides(args),
      )
  
  
 diff --git a/scripts/conversion/setup_conversion.py b/scripts/conversion/setup_conversion.py
-index d6e2301..b334a55 100755
+index d6e2301e7250fafa09d0e995278184ce69a2e2b6..b334a5558e75a6a93888d9e1e93eb8bf47227e83 100755
 --- a/scripts/conversion/setup_conversion.py
 +++ b/scripts/conversion/setup_conversion.py
 @@ -20,6 +20,7 @@ import argparse
@@ -405,11 +405,11 @@ index d6e2301..b334a55 100755
      mounts = _parse_mounts(args.mount)
      executor = _build_executor(args, env_names, mounts)
 diff --git a/scripts/conversion/utils.py b/scripts/conversion/utils.py
-index 438a157..8cb14fb 100644
+index 23c85788d8782263116bbda86b7d9e21a9644d7e..1ab82f210b1b1f61d26332c6232742809221e58b 100644
 --- a/scripts/conversion/utils.py
 +++ b/scripts/conversion/utils.py
-@@ -197,6 +197,17 @@ def _uses_model_builder(bridge: AutoBridge) -> bool:
-     return getattr(bridge._model_bridge, "USE_MODEL_CONFIG_FOR_CONVERSION", False)
+@@ -210,6 +210,17 @@ def _pad_vocab_for_tensor_parallelism(config, tp: int) -> None:
+         config.should_pad_vocab = True
  
  
 +def _apply_moe_overrides(model_provider: "GPTModelProvider", moe_overrides: dict[str, object] | None) -> None:
@@ -426,7 +426,7 @@ index 438a157..8cb14fb 100644
  def _configure_model_provider(
      model_provider: GPTModelProvider,
      *,
-@@ -206,6 +217,7 @@ def _configure_model_provider(
+@@ -219,6 +230,7 @@ def _configure_model_provider(
      etp: int,
      dtype: torch.dtype,
      use_cpu: bool = False,
@@ -434,7 +434,7 @@ index 438a157..8cb14fb 100644
  ) -> None:
      """Apply distributed parallelism and dtype settings to a model provider."""
      model_provider.tensor_model_parallel_size = tp
-@@ -216,6 +228,7 @@ def _configure_model_provider(
+@@ -230,6 +242,7 @@ def _configure_model_provider(
      model_provider.params_dtype = dtype
      if use_cpu:
          model_provider.use_cpu_initialization = True
@@ -442,7 +442,7 @@ index 438a157..8cb14fb 100644
  
  
  def _configure_model_config(
-@@ -227,9 +240,19 @@ def _configure_model_config(
+@@ -241,9 +254,19 @@ def _configure_model_config(
      etp: int,
      dtype: torch.dtype,
      use_cpu: bool = False,
@@ -460,6 +460,6 @@ index 438a157..8cb14fb 100644
 +        use_cpu=use_cpu,
 +        moe_overrides=moe_overrides,
 +    )
+     _pad_vocab_for_tensor_parallelism(model_config, tp)
  
  
- def _maybe_generate_pipeline_layout(bridge: AutoBridge, model_provider: GPTModelProvider, pp: int) -> bool:
