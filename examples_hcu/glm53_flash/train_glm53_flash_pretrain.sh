@@ -76,10 +76,7 @@ grep -ve '^[[:space:]]*$' ${HOSTFILE} | sed -n "1,${NNODES}p" | awk '{print $1" 
 WORLD_GPUS=$((NNODES * GPUS))
 
 # ===================================== Data Config =====================================
-SEQ_LENGTH=4096
-
 DATA_CONFIG=(
-    dataset.seq_length=${SEQ_LENGTH}
     dataset.path_to_cache=${DATA_PATH}
     dataset.random_seed=1234
     dataset.num_workers=8
@@ -88,13 +85,9 @@ DATA_CONFIG=(
 
 # ===================================== Train Config =====================================
 TRAIN_ITERS=100
-GLOBAL_BATCH_SIZE=256
-MICRO_BATCH_SIZE=1
 
 TRAIN_CONFIG=(
     train.train_iters=${TRAIN_ITERS}
-    train.global_batch_size=${GLOBAL_BATCH_SIZE}
-    train.micro_batch_size=${MICRO_BATCH_SIZE}
     validation.eval_interval=0
     validation.eval_iters=0
     rng.seed=1234
