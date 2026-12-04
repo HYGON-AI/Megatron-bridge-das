@@ -56,9 +56,8 @@ pip install -r examples_hcu/requirements.txt
 ### 2.1 sft、lora
 
 #### 数据集下载
-```python
-cd /workspace
-hf download mmoukouba/MedPix-VQA --repo-type=dataset --local-dir ./MedPix-VQA
+```shell
+hf download mmoukouba/MedPix-VQA --repo-type=dataset --local-dir /workspace/MedPix-VQA
 ```
 或
 [点击下载](https://huggingface.co/datasets/mmoukouba/MedPix-VQA/tree/main)数据集。
@@ -82,9 +81,7 @@ hf download mmoukouba/MedPix-VQA --repo-type=dataset --local-dir ./MedPix-VQA
 ```shell
 pip install modelscope
 
-cd /workspace
-
-modelscope download --model Qwen/Qwen3.8-27B --local_dir ./Qwen3.8-27B
+modelscope download --model Qwen/Qwen3.8-27B --local_dir /workspace/Qwen3.8-27B
 ```
 
 或者[点击链接](https://www.modelscope.cn/models/Qwen/Qwen3.8-27B/files)，手动下载模型文件，上传至`/workspace`路径下。
@@ -113,7 +110,7 @@ cd /workspace/Megatron-bridge-das/examples_hcu/qwen38_27b
 
 PORT=${PORT:-12345} # Set the SSH port by running /usr/sbin/sshd -p <port> inside the Docker container on each node. For example: /usr/sbin/sshd -p 12345
 export LOCAL_HF_PATH=${LOCAL_HF_PATH:-/path/to/Qwen3.8-27B}
-export LOCAL_CORE_PATH=${LOCAL_CORE_PATH:-/path/to/Qwen3.8-27B-core}
+LOCAL_CORE_PATH=${LOCAL_CORE_PATH:-/path/to/Qwen3.8-27B-core}
 
 ./train_qwen38_27b_pretrain.sh <RECIPE> <MODE> [HOSTFILE] [NODES]
 
@@ -131,7 +128,7 @@ cd /workspace/Megatron-bridge-das/examples_hcu/qwen38_27b
 PORT=${PORT:-12345} # Set the SSH port by running /usr/sbin/sshd -p <port> inside the Docker container on each node. For example: /usr/sbin/sshd -p 12345
 DATA_PATH=${DATA_PATH:-/path/to/MedPix-VQA}
 export LOCAL_HF_PATH=${LOCAL_HF_PATH:-/path/to/Qwen3.8-27B}
-export LOCAL_CORE_PATH=${LOCAL_CORE_PATH:-/path/to/Qwen3.8-27B-core}
+LOCAL_CORE_PATH=${LOCAL_CORE_PATH:-/path/to/Qwen3.8-27B-core}
 
 ./train_qwen38_27b_sft.sh <RECIPE> <MODE> [HOSTFILE] [NODES]
 
@@ -149,7 +146,7 @@ cd /workspace/Megatron-bridge-das/examples_hcu/qwen38_27b
 PORT=${PORT:-12345} # Set the SSH port by running /usr/sbin/sshd -p <port> inside the Docker container on each node. For example: /usr/sbin/sshd -p 12345
 DATA_PATH=${DATA_PATH:-/path/to/MedPix-VQA}
 export LOCAL_HF_PATH=${LOCAL_HF_PATH:-/path/to/Qwen3.8-27B}
-export LOCAL_CORE_PATH=${LOCAL_CORE_PATH:-/path/to/Qwen3.8-27B-core}
+LOCAL_CORE_PATH=${LOCAL_CORE_PATH:-/path/to/Qwen3.8-27B-core}
 
 ./train_qwen38_27b_lora.sh <RECIPE> <MODE> [HOSTFILE] [NODES]
 

@@ -1,62 +1,29 @@
 # Copyright (c) 2026 Hygon Information Technology Co., Ltd.
 # SPDX-License-Identifier: Apache-2.0
-"""Build a Megatron indexed dataset (``.bin``/``.idx``) from WikiText-103.
+"""Convert parquet text shards into a Megatron indexed dataset.
 
-WikiText-103 is distributed as the Hugging Face dataset ``Salesforce/wikitext``,
-configuration ``wikitext-103-raw-v1``: four parquet shards in one directory
-(``train-00000-of-00002.parquet``, ``train-00001-of-00002.parquet``,
-``validation-*.parquet``, ``test-*.parquet``). Download them yourself, then point
-``--parquet-dir`` at the directory that holds them.
+Example::
 
-Megatron pretraining does not read parquet; it reads an *indexed dataset* made of
-two files sharing one prefix::
-
-    <prefix>.bin    token ids, little-endian int32/uint16 (preprocess_data.py picks
-                    the smallest dtype that fits the tokenizer vocabulary)
-    <prefix>.idx    MMIDIDX header + one int32 length per document
-
-This script runs the two stages that turn the parquet shards into that pair:
-
-1. ``jsonl``      stream the parquet shards batch by batch and write one
-                  ``{"text": ...}`` object per non-blank row. One row is one
-                  document, which is the granularity Megatron indexes.
-2. ``preprocess`` call ``3rdparty/Megatron-LM/tools/preprocess_data.py`` with the
-                  target model's tokenizer and ``--append-eod`` so the document
-                  boundary is explicit, then report the document/token counts
-                  parsed out of the ``.idx`` header.
-
-The tokenizer decides the token ids, so the output prefix is tagged with it:
-``wikitext103_glm52_text_document`` for ``/data1/models/GLM-5.2``. Always
-pretrain with the same tokenizer revision that produced the dataset; a mismatch
-shifts every token id and is silent.
-
-Both the intermediate ``wikitext103.jsonl`` and the final ``.bin``/``.idx`` pair
-are written into ``--output-dir``; nothing is written next to the parquet shards.
-
-Typical use (run inside the training container: needs numpy/pyarrow and a GPU
-stack for ``preprocess_data.py``)::
-
-    python examples_hcu/data_preparation/prepare_wikitext103.py \
-        --parquet-dir /data1/datasets/wikitext/wikitext-103-raw-v1 \
-        --output-dir  /data1/datasets/wikitext103 \
-        --tokenizer-model /data1/models/GLM-5.2 \
-        --workers 32
-
-Every stage is idempotent: an existing JSONL or indexed dataset is reused unless
-``--overwrite`` is given.
+    python examples_hcu/data_preparation/prepare_wikitext.py \
+        --parquet-dir /data/wikitext-2-raw-v1 \
+        --output-dir /data/wikitext2 \
+        --tokenizer-model /models/Qwen3.8-Flash-Next \
+        --dataset-name wikitext2 \
+        --model-tag qwen38 \
+        --split-name train
 """
 
 from __future__ import annotations
 
 import argparse
 import json
-import os
 import shlex
 import struct
 import subprocess
 import sys
 import time
 from pathlib import Path
+
 
 try:  # imported eagerly when available, checked lazily so --help works on a bare interpreter
     import numpy
@@ -69,27 +36,21 @@ except ImportError:  # pragma: no cover - exercised only without dependencies
 def require_data_libs() -> None:
     """Fail with an actionable message when numpy/pyarrow are unavailable."""
     if numpy is None or pq is None:
-        raise SystemExit(
-            "This program requires numpy and pyarrow. Install them with: pip install numpy pyarrow"
-        )
+        raise SystemExit("This program requires numpy and pyarrow. Install them with: pip install numpy pyarrow")
 
 
-DEFAULT_SUBSET = "wikitext-103-raw-v1"
-EXPECTED_SHARDS = (
-    "train-00000-of-00002.parquet",
-    "train-00001-of-00002.parquet",
-    "validation-00000-of-00001.parquet",
-    "test-00000-of-00001.parquet",
-)
+EXPECTED_TRAIN_SHARD = "train-*.parquet"
 TEXT_COLUMN = "text"
 STAGES = ("jsonl", "preprocess")
 
 
 def log(message: str) -> None:
-    print(f"[prepare-wikitext103] {message}", flush=True)
+    """Write a preprocessing progress message."""
+    print(f"[prepare-wikitext] {message}", flush=True)
 
 
 def human(size: float) -> str:
+    """Format a byte count using binary units."""
     for unit in ("B", "KiB", "MiB", "GiB", "TiB"):
         if size < 1024 or unit == "TiB":
             return f"{size:.1f} {unit}"
@@ -138,16 +99,11 @@ def check_parquet_input(parquet_dir: Path) -> list[Path]:
     """Return the training shards, or explain what the caller has to download."""
     if not parquet_dir.is_dir():
         raise SystemExit(
-            f"--parquet-dir does not exist: {parquet_dir}\n"
-            f"Download {DEFAULT_SUBSET} and place these files there:\n  "
-            + "\n  ".join(EXPECTED_SHARDS)
+            f"--parquet-dir does not exist: {parquet_dir}\nPlace {EXPECTED_TRAIN_SHARD} files in that directory."
         )
     shards = sorted(parquet_dir.glob("train-*.parquet"))
     if not shards:
-        raise SystemExit(
-            f"No train-*.parquet under {parquet_dir}\n"
-            f"Expected at least {EXPECTED_SHARDS[0]} and {EXPECTED_SHARDS[1]}."
-        )
+        raise SystemExit(f"No {EXPECTED_TRAIN_SHARD} under {parquet_dir}.")
     return shards
 
 
@@ -199,6 +155,7 @@ def stage_jsonl(args: argparse.Namespace) -> Path:
 
 
 def stage_preprocess(args: argparse.Namespace) -> Path:
+    """Tokenize the JSONL input and build the Megatron indexed dataset."""
     prefix = Path(args.prefix)
     bin_path = prefix.with_name(prefix.name + ".bin")
     idx_path = prefix.with_name(prefix.name + ".idx")
@@ -311,21 +268,18 @@ def report_indexed_dataset(prefix: Path) -> int:
     return tokens
 
 
-def derive_tag(tokenizer_model: str, explicit: str | None) -> str:
-    """Derive the ``wikitext103_<tag>_text_document`` tag from the tokenizer name."""
+def derive_model_tag(tokenizer_model: str, explicit: str | None) -> str:
+    """Derive a safe model name for the output prefix."""
     if explicit:
         return explicit
     name = Path(tokenizer_model).name.strip("/") or "model"
-    lowered = name.lower()
-    if lowered.startswith("glm"):
-        return lowered.replace(".", "").replace("-", "").replace("_", "")
-    return lowered.replace(".", "").replace("-", "_").replace("/", "_")
+    return "".join(char if char.isalnum() else "_" for char in name.lower()).strip("_")
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    """Parse preprocessing options and resolve the output paths."""
     parser = argparse.ArgumentParser(
-        description="Convert WikiText-103 parquet shards into a Megatron indexed dataset (.bin/.idx). "
-        "The parquet shards must already be on disk; this script never downloads.",
+        description="Convert parquet text shards into a Megatron indexed dataset (.bin/.idx).",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
     parser.add_argument(
@@ -341,13 +295,13 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument(
         "--output-dir",
-        default="/data1/datasets/wikitext103",
-        help="Directory that receives wikitext103.jsonl and the .bin/.idx pair.",
+        default="/data1/datasets/wikitext",
+        help="Directory that receives the intermediate JSONL and indexed dataset.",
     )
     parser.add_argument(
         "--tokenizer-model",
-        default="/data1/models/GLM-5.2",
-        help="Local tokenizer directory (or hub id) used to tokenize the text.",
+        default=None,
+        help="Local tokenizer directory or hub id used to tokenize the text.",
     )
     parser.add_argument(
         "--tokenizer-type",
@@ -355,14 +309,26 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Tokenizer backend understood by preprocess_data.py.",
     )
     parser.add_argument(
+        "--dataset-name",
+        default="wikitext103",
+        help="Dataset name used in the output prefix.",
+    )
+    parser.add_argument(
+        "--model-tag",
         "--tag",
+        dest="model_tag",
         default=None,
-        help="Suffix of the output prefix; defaults to the tokenizer name (e.g. glm52).",
+        help="Model name used in the output prefix; defaults to the tokenizer directory name.",
+    )
+    parser.add_argument(
+        "--split-name",
+        default=None,
+        help="Optional split name appended to the generated filenames.",
     )
     parser.add_argument(
         "--prefix",
         default=None,
-        help="Full output prefix without .bin/.idx; overrides --output-dir/--tag.",
+        help="Full indexed dataset prefix without .bin/.idx; overrides the generated prefix.",
     )
     parser.add_argument("--workers", type=int, default=32, help="preprocess_data.py worker count.")
     parser.add_argument(
@@ -402,19 +368,17 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     args = parser.parse_args(argv)
 
     output_dir = Path(args.output_dir).expanduser().resolve()
-    tag = derive_tag(args.tokenizer_model, args.tag)
+    if args.stage in ("all", "preprocess") and not args.tokenizer_model:
+        raise SystemExit("--tokenizer-model is required for the preprocess stage")
+    model_tag = derive_model_tag(args.tokenizer_model or "model", args.model_tag)
     args.parquet_dir = str(Path(args.parquet_dir).expanduser().resolve())
     args.output_dir = str(output_dir)
-    args.jsonl_path = str(output_dir / "wikitext103.jsonl")
+    output_stem = f"{args.dataset_name}_{model_tag}"
+    if args.split_name:
+        output_stem += f"_{args.split_name}"
+    args.jsonl_path = str(output_dir / f"{output_stem}.jsonl")
     args.prefix = str(
-        Path(args.prefix).expanduser().resolve()
-        if args.prefix
-        else output_dir / f"wikitext103_{tag}_text_document"
-    )
-    args.prefix = str(
-        Path(args.prefix).expanduser().resolve()
-        if args.prefix
-        else output_dir / f"wikitext103_{tag}_text_document"
+        Path(args.prefix).expanduser().resolve() if args.prefix else output_dir / f"{output_stem}_text_document"
     )
 
     if args.stage in ("all", "preprocess"):
@@ -426,8 +390,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Run the requested preprocessing stages."""
     args = parse_args(argv)
-    log(f"stage: {args.stage}   parquet: {args.parquet_dir}   tokenizer: {args.tokenizer_model}")
+    log(f"stage: {args.stage}   parquet: {args.parquet_dir}")
 
     if args.stage in ("all", "jsonl"):
         stage_jsonl(args)
