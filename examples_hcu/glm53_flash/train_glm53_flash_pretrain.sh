@@ -177,8 +177,8 @@ CKPT_AND_LOGGING_CONFIG=(
 PROFILING_CONFIG=(
     profiling.use_pytorch_profiler=true
     profiling.profile_ranks=[0]
-    profiling.profile_step_start=3
-    profiling.profile_step_end=4
+    profiling.profile_step_start=8
+    profiling.profile_step_end=9
     profiling.pytorch_profiler_collect_callstack=true
 )
 
@@ -192,10 +192,7 @@ echo "Recipe:      ${RECIPE}"
 echo "Nodes:       ${NNODES}"
 echo "GPUs:        ${GPUS}/node, ${WORLD_GPUS} total   (TP=${TP}, PP=${PP}, EP=${EP}, ETP=${ETP}, CP=${CP})"
 echo "Iters:       ${TRAIN_ITERS}"
-echo "GBS/MBS:     ${GLOBAL_BATCH_SIZE} / ${MICRO_BATCH_SIZE}"
-echo "Seq length:  ${SEQ_LENGTH}"
 echo "Save dir:    ${SAVE_DIR}"
-echo "Dataset:     ${DATA_PATH}"
 echo "Master:      ${MASTER_ADDR}:${MASTER_PORT}"
 echo "======================================"
 

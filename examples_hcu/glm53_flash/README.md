@@ -59,9 +59,8 @@ pip install -r examples_hcu/requirements.txt
 ### 2.1 pretrain
 
 #### 数据集下载
-```python
-cd /workspace
-modelscope download --dataset Salesforce/wikitext --local_dir ./wikitext
+```shell
+modelscope download --dataset Salesforce/wikitext --local_dir /workspace/wikitext
 ```
 或
 [点击下载](https://www.modelscope.cn/datasets/Salesforce/wikitext/files)数据集。
@@ -93,15 +92,20 @@ wikitext
 ```
 
 #### 数据集处理
-```python
+```shell
 cd /workspace/Megatron-bridge-das
-python3 examples_hcu/data_preparation/prepare_wikitext103.py --parquet-dir /workspace/wikitext/wikitext-103-raw-v1/ --output-dir  /workspace/wikitext103 --tokenizer-model /workspace/GLM-5.3-Flash --workers 32
+python examples_hcu/data_preparation/prepare_wikitext.py \
+    --parquet-dir /workspace/wikitext/wikitext-103-raw-v1 \
+    --output-dir /workspace/wikitext103 \
+    --tokenizer-model /workspace/GLM-5.3-Flash \
+    --dataset-name wikitext103 \
+    --model-tag glm53flash
 ```
 
 ### 2.2 sft、lora
 
 #### 数据集下载
-```python
+```shell
 hf download allenai/tulu-3-sft-mixture --repo-type=dataset --local-dir=/workspace/tulu-3-sft-mixture
 ```
 或
@@ -127,9 +131,7 @@ workspace
 ```shell
 pip install modelscope
 
-cd /workspace
-
-modelscope download --model ZhipuAI/GLM-5.3-Flash --local_dir ./GLM-5.3-Flash
+modelscope download --model ZhipuAI/GLM-5.3-Flash --local_dir /workspace/GLM-5.3-Flash
 ```
 
 或者[点击链接](https://modelscope.cn/models/ZhipuAI/GLM-5.3-Flash/files)，手动下载模型文件，上传至`/workspace`路径下。
@@ -166,7 +168,6 @@ RECIPE: SUPPORTED_RECIPES in train_glm53_flash_pretrain.sh
 MODE: dryrun or pretrain # 配置dryrun时不需要再跟HOSTFILE和NODES参数
 HOSTFILE: path to hostfile
 NODES: The number of nodes you use
-
 ```
 
 #### sft
@@ -184,7 +185,6 @@ RECIPE: SUPPORTED_RECIPES in train_glm53_flash_sft.sh
 MODE: dryrun or sft # 配置dryrun时不需要再跟HOSTFILE和NODES参数
 HOSTFILE: path to hostfile
 NODES: The number of nodes you use
-
 ```
 
 #### lora
@@ -202,5 +202,4 @@ RECIPE: SUPPORTED_RECIPES in train_glm53_flash_lora.sh
 MODE: dryrun or lora # 配置dryrun时不需要再跟HOSTFILE和NODES参数
 HOSTFILE: path to hostfile
 NODES: The number of nodes you use
-
 ```

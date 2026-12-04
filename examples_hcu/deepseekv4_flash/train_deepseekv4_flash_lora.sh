@@ -8,9 +8,9 @@ BRIDGE_ENV_SCRIPT="${BRIDGE_ENV_SCRIPT:-${MEGATRON_PATH}/examples_hcu/env.sh}" #
 # default env
 PORT=${PORT:-12345} # Set the SSH port by running /usr/sbin/sshd -p <port> inside the Docker container on each node. For example: /usr/sbin/sshd -p 12345
 DATA_PATH=${DATA_PATH:-/path/to/OpenMathInstruct-2}
+NEMO_DATASETS_CACHE=${DATA_PATH}
 export LOCAL_HF_PATH=${LOCAL_HF_PATH:-/path/to/DeepSeek-V4-Flash}
-export LOCAL_CORE_PATH=${LOCAL_CORE_PATH:-/path/to/DeepSeek-V4-Flash-core}
-export NEMO_DATASETS_CACHE=${DATA_PATH}
+LOCAL_CORE_PATH=${LOCAL_CORE_PATH:-/path/to/DeepSeek-V4-Flash-core}
 
 # ===================================== Launch Mode =====================================
 RECIPE=${1:-}
@@ -78,10 +78,7 @@ grep -ve '^[[:space:]]*$' ${HOSTFILE} | sed -n "1,${NNODES}p" | awk '{print $1" 
 WORLD_GPUS=$((NNODES * GPUS))
 
 # ===================================== Data Config =====================================
-SEQ_LENGTH=1024
-
 DATA_CONFIG=(
-    dataset.seq_length=${SEQ_LENGTH}
     dataset.hf_dataset.dataset_name=null
     dataset.hf_dataset.path_or_dataset=parquet
     dataset.hf_dataset.schema_adapter=openmathinstruct2_thinking
@@ -91,13 +88,9 @@ DATA_CONFIG=(
 
 # ===================================== Train Config =====================================
 TRAIN_ITERS=100
-GLOBAL_BATCH_SIZE=128
-MICRO_BATCH_SIZE=1
 
 TRAIN_CONFIG=(
     train.train_iters=${TRAIN_ITERS}
-    train.global_batch_size=${GLOBAL_BATCH_SIZE}
-    train.micro_batch_size=${MICRO_BATCH_SIZE}
     validation.eval_interval=0
     validation.eval_iters=0
     rng.seed=5678
@@ -171,8 +164,8 @@ CKPT_AND_LOGGING_CONFIG=(
 PROFILING_CONFIG=(
     profiling.use_pytorch_profiler=true
     profiling.profile_ranks=[0,8,16,24]
-    profiling.profile_step_start=3
-    profiling.profile_step_end=4
+    profiling.profile_step_start=8
+    profiling.profile_step_end=9
     profiling.pytorch_profiler_collect_callstack=true
 )
 
@@ -186,10 +179,7 @@ echo "Recipe:      ${RECIPE}"
 echo "Nodes:       ${NNODES}"
 echo "GPUs:        ${GPUS}/node, ${WORLD_GPUS} total   (TP=${TP}, PP=${PP}, EP=${EP}, ETP=${ETP}, CP=${CP})"
 echo "Iters:       ${TRAIN_ITERS}"
-echo "GBS/MBS:     ${GLOBAL_BATCH_SIZE} / ${MICRO_BATCH_SIZE}"
-echo "Seq length:  ${SEQ_LENGTH}"
 echo "Save dir:    ${SAVE_DIR}"
-echo "Dataset:     ${DATA_PATH}"
 echo "Master:      ${MASTER_ADDR}:${MASTER_PORT}"
 echo "======================================"
 
@@ -217,11 +207,37 @@ SAVE_LOG=${SAVE_DIR}/${MODE}_logs/mpi_$(date +%F-%H%M).log
 # Phase 1: HF -> Megatron import (skipped if the base checkpoint already exists)
 # ------------------------------------------------------------------------------
 
+conver_nodes=2
+conver_tp=1
+conver_pp=2
+conver_ep=8
+conver_etp=1
+
+CONVER_ARGS=(
+    --executor manual
+    --device gpu
+    --nodes ${conver_nodes}
+    --gpus-per-node ${GPUS}
+    --node-rank '${OMPI_COMM_WORLD_RANK}'
+    --master-addr ${MASTER_ADDR}
+    --master-port ${MASTER_PORT}
+    --hf-model ${LOCAL_HF_PATH}
+    --megatron-path ${LOCAL_CORE_PATH}
+    --torch-dtype bfloat16
+    --trust-remote-code
+    --moe-flex-dispatcher-backend ${MOE_FLEX_DISPATCHER_BACKEND}
+    --moe-flex-dispatcher-num-sms ${MOE_FLEX_DISPATCHER_NUM_SMS}
+    --tp ${conver_tp}
+    --pp ${conver_pp}
+    --ep ${conver_ep}
+    --etp ${conver_etp}
+)
+
 if [ -e "${LOCAL_CORE_PATH}/iter_0000000/.metadata" ]; then
     echo -e "${GREEN}Phase 1: base checkpoint already present at ${LOCAL_CORE_PATH} - skipping import.${RESET}"
 else
-    echo -e "${GREEN}Phase 1: importing ${LOCAL_HF_PATH} -> ${LOCAL_CORE_PATH} (TP=$TP PP=$PP EP=$EP ETP=$ETP CP=$CP)${RESET}"
-    mpirun -np ${NNODES} \
+    echo -e "${GREEN}Phase 1: importing ${LOCAL_HF_PATH} -> ${LOCAL_CORE_PATH} (TP=${conver_tp} PP=${conver_pp} EP=${conver_ep} ETP=${conver_etp})${RESET}"
+    mpirun -np "${conver_nodes}" \
            --hostfile ${HOSTFILE_SLOTS} \
            --allow-run-as-root \
            --bind-to none \
@@ -233,20 +249,7 @@ else
            source ${BRIDGE_ENV_SCRIPT} && \
            cd ${MEGATRON_PATH}/scripts/conversion && \
            bash convert.sh import \
-           --executor manual \
-           --device gpu \
-           --nodes ${NNODES} \
-           --gpus-per-node ${GPUS} \
-           --node-rank \${OMPI_COMM_WORLD_RANK} \
-           --master-addr ${MASTER_ADDR} \
-           --master-port ${MASTER_PORT} \
-           --hf-model ${LOCAL_HF_PATH} \
-           --megatron-path ${LOCAL_CORE_PATH} \
-           --torch-dtype bfloat16 \
-           --trust-remote-code \
-           --moe-flex-dispatcher-backend ${MOE_FLEX_DISPATCHER_BACKEND} \
-           --moe-flex-dispatcher-num-sms ${MOE_FLEX_DISPATCHER_NUM_SMS} \
-           --tp $TP --pp $PP --ep $EP" 2>&1 | tee "${SAVE_LOG}"
+           ${CONVER_ARGS[*]}" 2>&1 | tee "${SAVE_LOG}"
 fi
 
 # ------------------------------------------------------------------------------

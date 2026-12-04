@@ -62,10 +62,9 @@ pip install -r examples_hcu/requirements.txt
 ### 2.1 pretrain
 
 #### 数据集下载
-```python
-cd /workspace
-hf download NeelNanda/pile-10k --repo-type=dataset --local-dir pile-10k
-hf download openai-community/gpt2 config.json tokenizer.json tokenizer_config.json --local-dir ./gpt2
+```shell
+hf download NeelNanda/pile-10k --repo-type=dataset --local-dir /workspace/pile-10k
+hf download openai-community/gpt2 config.json tokenizer.json tokenizer_config.json --local-dir /workspace/gpt2
 ```
 或
 [点击下载](https://huggingface.co/datasets/NeelNanda/pile-10k/tree/main)数据集。
@@ -79,16 +78,22 @@ hf download openai-community/gpt2 config.json tokenizer.json tokenizer_config.js
 ```
 
 #### 数据集处理
-```python
+```shell
 cd /workspace/Megatron-bridge-das
-python3 examples_hcu/data_preparation/prepare_pile10k.py --stage all --parquet /workspace/pile-10k/data/train-00000-of-00001-4746b8785c874cc7.parquet --output-dir /workspace/the-pile --tokenizer-type HuggingFaceTokenizer --tokenizer-model /workspace/gpt2 --workers 32
+python3 examples_hcu/data_preparation/prepare_pile10k.py \
+       --stage all \
+       --parquet /workspace/pile-10k/data/train-00000-of-00001-4746b8785c874cc7.parquet \
+       --output-dir /workspace/the-pile \
+       --tokenizer-type HuggingFaceTokenizer \
+       --tokenizer-model /workspace/gpt2 \
+       --workers 32
 ```
 
 ### 2.2 sft、lora
 
 #### 数据集下载
-```python
-modelscope download --dataset AI-ModelScope/OpenMathInstruct-2 --local_dir ./OpenMathInstruct-2
+```shell
+modelscope download --dataset AI-ModelScope/OpenMathInstruct-2 --local_dir /workspace/OpenMathInstruct-2
 ```
 或
 [点击下载](https://www.modelscope.cn/datasets/AI-ModelScope/OpenMathInstruct-2/files)数据集。
@@ -108,9 +113,7 @@ OpenMathInstruct-2
 ```shell
 pip install modelscope
 
-cd /workspace
-
-modelscope download --model deepseek-ai/DeepSeek-V4-Flash --local_dir ./DeepSeek-V4-Flash
+modelscope download --model deepseek-ai/DeepSeek-V4-Flash --local_dir /workspace/DeepSeek-V4-Flash
 ```
 
 或者[点击链接](https://modelscope.cn/models/deepseek-ai/DeepSeek-V4-Flash/files)，手动下载模型文件，上传至`/workspace`路径下。
@@ -147,7 +150,6 @@ RECIPE: SUPPORTED_RECIPES in train_deepseekv4_flash_pretrain.sh
 MODE: dryrun or pretrain # 配置dryrun时不需要再跟HOSTFILE和NODES参数
 HOSTFILE: path to hostfile
 NODES: The number of nodes you use
-
 ```
 
 #### sft
@@ -158,7 +160,7 @@ cd /workspace/Megatron-bridge-das/examples_hcu/deepseekv4_flash
 PORT=${PORT:-12345} # Set the SSH port by running /usr/sbin/sshd -p <port> inside the Docker container on each node. For example: /usr/sbin/sshd -p 12345
 DATA_PATH=${DATA_PATH:-/path/to/OpenMathInstruct-2}
 export LOCAL_HF_PATH=${LOCAL_HF_PATH:-/path/to/DeepSeek-V4-Flash}
-export LOCAL_CORE_PATH=${LOCAL_CORE_PATH:-/path/to/DeepSeek-V4-Flash-core}
+LOCAL_CORE_PATH=${LOCAL_CORE_PATH:-/path/to/DeepSeek-V4-Flash-core}
 
 ./train_deepseekv4_flash_sft.sh <RECIPE> <MODE> [HOSTFILE] [NODES]
 
@@ -166,7 +168,6 @@ RECIPE: SUPPORTED_RECIPES in train_deepseekv4_flash_sft.sh
 MODE: dryrun or sft # 配置dryrun时不需要再跟HOSTFILE和NODES参数
 HOSTFILE: path to hostfile
 NODES: The number of nodes you use
-
 ```
 
 #### lora
@@ -177,7 +178,7 @@ cd /workspace/Megatron-bridge-das/examples_hcu/deepseekv4_flash
 PORT=${PORT:-12345} # Set the SSH port by running /usr/sbin/sshd -p <port> inside the Docker container on each node. For example: /usr/sbin/sshd -p 12345
 DATA_PATH=${DATA_PATH:-/path/to/OpenMathInstruct-2}
 export LOCAL_HF_PATH=${LOCAL_HF_PATH:-/path/to/DeepSeek-V4-Flash}
-export LOCAL_CORE_PATH=${LOCAL_CORE_PATH:-/path/to/DeepSeek-V4-Flash-core}
+LOCAL_CORE_PATH=${LOCAL_CORE_PATH:-/path/to/DeepSeek-V4-Flash-core}
 
 ./train_deepseekv4_flash_lora.sh <RECIPE> <MODE> [HOSTFILE] [NODES]
 
@@ -185,5 +186,4 @@ RECIPE: SUPPORTED_RECIPES in train_deepseekv4_flash_lora.sh
 MODE: dryrun or lora # 配置dryrun时不需要再跟HOSTFILE和NODES参数
 HOSTFILE: path to hostfile
 NODES: The number of nodes you use
-
 ```

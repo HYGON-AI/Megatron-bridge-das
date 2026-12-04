@@ -9,7 +9,7 @@ BRIDGE_ENV_SCRIPT="${BRIDGE_ENV_SCRIPT:-${MEGATRON_PATH}/examples_hcu/env.sh}" #
 PORT=${PORT:-12345} # Set the SSH port by running /usr/sbin/sshd -p <port> inside the Docker container on each node. For example: /usr/sbin/sshd -p 12345
 DATA_PATH=${DATA_PATH:-/path/to/MedPix-VQA}
 export LOCAL_HF_PATH=${LOCAL_HF_PATH:-/path/to/Qwen3.8-27B}
-export LOCAL_CORE_PATH=${LOCAL_CORE_PATH:-/path/to/Qwen3.8-27B-core}
+LOCAL_CORE_PATH=${LOCAL_CORE_PATH:-/path/to/Qwen3.8-27B-core}
 
 # ===================================== Launch Mode =====================================
 RECIPE=${1:-}
@@ -77,10 +77,7 @@ grep -ve '^[[:space:]]*$' ${HOSTFILE} | sed -n "1,${NNODES}p" | awk '{print $1" 
 WORLD_GPUS=$((NNODES * GPUS))
 
 # ===================================== Data Config =====================================
-SEQ_LENGTH=4096
-
 DATA_CONFIG=(
-    dataset.seq_length=${SEQ_LENGTH}
     dataset.source.dataset_name=null
     dataset.source.path_or_dataset=parquet
     dataset.source.schema_adapter=medpix
@@ -95,13 +92,9 @@ DATA_CONFIG=(
 
 # ===================================== Train Config =====================================
 TRAIN_ITERS=100
-GLOBAL_BATCH_SIZE=32
-MICRO_BATCH_SIZE=4
 
 TRAIN_CONFIG=(
     train.train_iters=${TRAIN_ITERS}
-    train.global_batch_size=${GLOBAL_BATCH_SIZE}
-    train.micro_batch_size=${MICRO_BATCH_SIZE}
     validation.eval_interval=0
     validation.eval_iters=0
     rng.seed=5678
@@ -168,8 +161,8 @@ CKPT_AND_LOGGING_CONFIG=(
 PROFILING_CONFIG=(
     profiling.use_pytorch_profiler=true
     profiling.profile_ranks=[0]
-    profiling.profile_step_start=3
-    profiling.profile_step_end=4
+    profiling.profile_step_start=8
+    profiling.profile_step_end=9
     profiling.pytorch_profiler_collect_callstack=true
 )
 
@@ -183,10 +176,7 @@ echo "Recipe:      ${RECIPE}"
 echo "Nodes:       ${NNODES}"
 echo "GPUs:        ${GPUS}/node, ${WORLD_GPUS} total   (TP=${TP}, PP=${PP}, CP=${CP})"
 echo "Iters:       ${TRAIN_ITERS}"
-echo "GBS/MBS:     ${GLOBAL_BATCH_SIZE} / ${MICRO_BATCH_SIZE}"
-echo "Seq length:  ${SEQ_LENGTH}"
 echo "Save dir:    ${SAVE_DIR}"
-echo "Dataset:     ${DATA_PATH}"
 echo "Master:      ${MASTER_ADDR}:${MASTER_PORT}"
 echo "======================================"
 
@@ -213,21 +203,30 @@ SAVE_LOG=${SAVE_DIR}/${MODE}_logs/mpi_$(date +%F-%H%M).log
 # Phase 1: HF -> Megatron import (skipped if the base checkpoint already exists)
 # ------------------------------------------------------------------------------
 
+conver_nodes=1
+conver_tp=4
+conver_pp=1
+conver_cp=1
+
+CONVER_ARGS=(
+    --executor local
+    --device gpu
+    --nodes ${conver_nodes}
+    --gpus-per-node 4
+    --hf-model ${LOCAL_HF_PATH}
+    --megatron-path ${LOCAL_CORE_PATH}
+    --tp ${conver_tp}
+)
+
 if [ -e "${LOCAL_CORE_PATH}/iter_0000000/.metadata" ]; then
     echo -e "${GREEN}Phase 1: base checkpoint already present at ${LOCAL_CORE_PATH} - skipping import.${RESET}"
 else
-    echo -e "${GREEN}Phase 1: importing ${LOCAL_HF_PATH} -> ${LOCAL_CORE_PATH} (TP=$TP PP=$PP CP=$CP)${RESET}"
+    echo -e "${GREEN}Phase 1: importing ${LOCAL_HF_PATH} -> ${LOCAL_CORE_PATH} (TP=${conver_tp} PP=${conver_pp} CP=${conver_cp})${RESET}"
     source /opt/dtk/env.sh
     source ${BRIDGE_ENV_SCRIPT}
     cd ${MEGATRON_PATH}/scripts/conversion
     bash convert.sh import \
-    --executor local \
-    --device gpu \
-    --nodes 1 \
-    --gpus-per-node 4 \
-    --hf-model ${LOCAL_HF_PATH} \
-    --megatron-path ${LOCAL_CORE_PATH} \
-    --tp $TP 2>&1 | tee "${SAVE_LOG}"
+    ${CONVER_ARGS[*]} 2>&1 | tee "${SAVE_LOG}"
 fi
 
 # ------------------------------------------------------------------------------

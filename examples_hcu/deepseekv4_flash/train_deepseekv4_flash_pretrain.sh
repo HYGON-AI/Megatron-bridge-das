@@ -81,10 +81,7 @@ grep -ve '^[[:space:]]*$' ${HOSTFILE} | sed -n "1,${NNODES}p" | awk '{print $1" 
 WORLD_GPUS=$((NNODES * GPUS))
 
 # ===================================== Data Config =====================================
-SEQ_LENGTH=4096
-
 DATA_CONFIG=(
-    dataset.seq_length=${SEQ_LENGTH}
     "dataset.blend=[[\"${DATA_PATH}/my-gpt3_08_text_document\"],null]"
     dataset.path_to_cache=${DATA_PATH}
     dataset.num_workers=0
@@ -93,13 +90,9 @@ DATA_CONFIG=(
 
 # ===================================== Train Config =====================================
 TRAIN_ITERS=100
-GLOBAL_BATCH_SIZE=256
-MICRO_BATCH_SIZE=1
 
 TRAIN_CONFIG=(
     train.train_iters=${TRAIN_ITERS}
-    train.global_batch_size=${GLOBAL_BATCH_SIZE}
-    train.micro_batch_size=${MICRO_BATCH_SIZE}
     validation.eval_interval=0
     validation.eval_iters=0
     rng.seed=1234
@@ -177,8 +170,8 @@ CKPT_AND_LOGGING_CONFIG=(
 PROFILING_CONFIG=(
     profiling.use_pytorch_profiler=true
     profiling.profile_ranks=[0,8]
-    profiling.profile_step_start=3
-    profiling.profile_step_end=4
+    profiling.profile_step_start=8
+    profiling.profile_step_end=9
     profiling.pytorch_profiler_collect_callstack=true
 )
 
@@ -192,10 +185,7 @@ echo "Recipe:      ${RECIPE}"
 echo "Nodes:       ${NNODES}"
 echo "GPUs:        ${GPUS}/node, ${WORLD_GPUS} total   (TP=${TP}, PP=${PP}, EP=${EP}, ETP=${ETP}, CP=${CP})"
 echo "Iters:       ${TRAIN_ITERS}"
-echo "GBS/MBS:     ${GLOBAL_BATCH_SIZE} / ${MICRO_BATCH_SIZE}"
-echo "Seq length:  ${SEQ_LENGTH}"
 echo "Save dir:    ${SAVE_DIR}"
-echo "Dataset:     ${DATA_PATH}"
 echo "Master:      ${MASTER_ADDR}:${MASTER_PORT}"
 echo "======================================"
 
