@@ -15,10 +15,10 @@ index 934b9e0f4ef7193a64d5fef6d8d617170f3e4c36..bedbe943f73c2e795a0ee0b9aac86243
      # logger paths from the mounted Bridge checkout instead.
 diff --git a/src/megatron/bridge/profiler_annotate.py b/src/megatron/bridge/profiler_annotate.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..c8d70e42bb0099468e0523134e6b291744beae4b
+index 0000000000000000000000000000000000000000..ebc43f73cacb59fbb9ff1cc48cc22fc9256e51bb
 --- /dev/null
 +++ b/src/megatron/bridge/profiler_annotate.py
-@@ -0,0 +1,201 @@
+@@ -0,0 +1,207 @@
 +# Copyright (c) 2026, NVIDIA CORPORATION.  All rights reserved.
 +# Copyright (c) 2026 Hygon Information Technology Co., Ltd.
 +#
@@ -67,6 +67,7 @@ index 0000000000000000000000000000000000000000..c8d70e42bb0099468e0523134e6b2917
 +_CSA = "megatron.core.transformer.experimental_attention_variant.csa"
 +_DSA_CUDNN = "megatron.core.transformer.experimental_attention_variant.dsa_cudnn_kernels"
 +_FLA_KDA = "fla.ops.kda.chunk"
++_FT_KDA = "flash_train.torch.kda"
 +_FLA_NORM = "fla.modules.fused_norm_gate"
 +_FUSED_GDN = "megatron.core.fusions.fused_pre_gated_delta_rule"
 +_FLA_GDN = "fla.ops.gated_delta_rule.chunk"
@@ -134,6 +135,11 @@ index 0000000000000000000000000000000000000000..c8d70e42bb0099468e0523134e6b2917
 +    f"{_FLA_KDA}.ChunkKDAFunction.backward": "ChunkKDA::backward",
 +    f"{_FLA_NORM}.LayerNormGatedFunction.forward": "LayerNormGated::forward",
 +    f"{_FLA_NORM}.LayerNormGatedFunction.backward": "LayerNormGated::backward",
++    # KDA, FlashTrain kernels with and without context parallelism
++    f"{_FT_KDA}._KdaFunction.forward": "FlashTrainChunkKDA::forward",
++    f"{_FT_KDA}._KdaFunction.backward": "FlashTrainChunkKDA::backward",
++    f"{_FT_KDA}._KdaCpFunction.forward": "FlashTrainChunkKDACp::forward",
++    f"{_FT_KDA}._KdaCpFunction.backward": "FlashTrainChunkKDACp::backward",
 +    # GDN (gated delta net, Qwen3.5-VL / Qwen3.8): fused pre-gated rule and fla chunk rule
 +    # (the conv1d forward/backward runs inside FusedPreGatedDeltaRuleFunction)
 +    f"{_FUSED_GDN}.FusedPreGatedDeltaRuleFunction.forward": "FusedPreGatedDeltaRule::forward",
