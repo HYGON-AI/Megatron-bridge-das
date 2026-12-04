@@ -1,18 +1,19 @@
 diff --git a/scripts/training/run_recipe.py b/scripts/training/run_recipe.py
-index 934b9e0f4ef7193a64d5fef6d8d617170f3e4c36..bedbe943f73c2e795a0ee0b9aac86243e3bbe5b3 100755
+index 934b9e0f4ef7193a64d5fef6d8d617170f3e4c36..a12933df0d00a4c7ec15a165169315504fbe310d 100755
 --- a/scripts/training/run_recipe.py
 +++ b/scripts/training/run_recipe.py
-@@ -525,6 +525,10 @@ def parse_args(argv: list[str] | None = None) -> tuple[argparse.Namespace, list[
- 
- def main(argv: list[str] | None = None) -> None:
-     """Load, configure, and execute one library or benchmark recipe."""
+@@ -606,6 +606,11 @@ def main(argv: list[str] | None = None) -> None:
+     )
+     step_func_name = _resolve_step_for_mode(step_func_name, args.mode)
+     forward_step = load_forward_step(step_func_name, mode=step_mode)
 +    # HCU: name mHC/DSA kernels in profiler traces (free when not profiling).
 +    from megatron.bridge.profiler_annotate import install as install_profiler_annotations
 +
 +    install_profiler_annotations()
-     # NeMo-Run executes container tasks from its private /nemo_run/code
-     # directory. Resolve user-facing relative dataset, checkpoint, cache, and
-     # logger paths from the mounted Bridge checkout instead.
++
+     run_config(
+         config=recipe,
+         mode=execution_mode,
 diff --git a/src/megatron/bridge/profiler_annotate.py b/src/megatron/bridge/profiler_annotate.py
 new file mode 100644
 index 0000000000000000000000000000000000000000..ebc43f73cacb59fbb9ff1cc48cc22fc9256e51bb

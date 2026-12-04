@@ -1,3 +1,16 @@
+diff --git a/src/megatron/bridge/models/deepseek/deepseek_v4_bridge.py b/src/megatron/bridge/models/deepseek/deepseek_v4_bridge.py
+index 822a8400f79f48d9511f54e98ad1017d07665c2a..3bed93570bbd380e55733f2682cace7428a3a2a7 100644
+--- a/src/megatron/bridge/models/deepseek/deepseek_v4_bridge.py
++++ b/src/megatron/bridge/models/deepseek/deepseek_v4_bridge.py
+@@ -123,7 +123,7 @@ def deepseek_v4_supports_blackwell_fused_kernels() -> bool:
+         return False
+ 
+     major, _minor = torch.cuda.get_device_capability()
+-    return major >= 10
++    return major >= 9
+ 
+ 
+ def deepseek_v4_supports_fused_dsa_kernels() -> bool:
 diff --git a/src/megatron/bridge/recipes/deepseek/__init__.py b/src/megatron/bridge/recipes/deepseek/__init__.py
 index c1b8a11..24a119d 100644
 --- a/src/megatron/bridge/recipes/deepseek/__init__.py
@@ -70,10 +83,10 @@ index 0000000..7bc1a11
 +]
 diff --git a/src/megatron/bridge/recipes/deepseek/bw1101/deepseek_v4.py b/src/megatron/bridge/recipes/deepseek/bw1101/deepseek_v4.py
 new file mode 100644
-index 0000000..5edc1eb
+index 0000000000000000000000000000000000000000..b3f32dc0e9bb9ca7efc061ad3e0b32bfc33ff772
 --- /dev/null
 +++ b/src/megatron/bridge/recipes/deepseek/bw1101/deepseek_v4.py
-@@ -0,0 +1,130 @@
+@@ -0,0 +1,114 @@
 +# Copyright (c) 2026, NVIDIA CORPORATION.  All rights reserved.
 +# Copyright (c) 2026 Hygon Information Technology Co., Ltd.
 +# Modified by Hygon Information Technology Co., Ltd., 2026.
@@ -93,8 +106,6 @@ index 0000000..5edc1eb
 +
 +from __future__ import annotations
 +
-+import torch
-+
 +from megatron.bridge.models.deepseek.deepseek_v4_bridge import (
 +    set_deepseek_v4_pipeline_model_parallel_layout,
 +)
@@ -109,19 +120,9 @@ index 0000000..5edc1eb
 +from megatron.bridge.training.mixed_precision import bf16_with_fp8_subchannel_scaling_mixed
 +
 +
-+def _deepseek_v4_supports_bw_fused_kernels() -> bool:
-+    """Return whether DSv4 BW-only fused kernels should default on."""
-+    if not torch.cuda.is_available():
-+        return False
-+
-+    major, _minor = torch.cuda.get_device_capability()
-+    return major >= 9
-+
-+
 +def deepseek_v4_flash_pretrain_16gpu_bw1101_bf16_test_config() -> ConfigContainer:
 +    """Return the BW1101-optimized 16-layer pretrain test config."""
 +    cfg = deepseek_v4_flash_pretrain_64gpu_gb200_bf16_config()
-+    cfg.model.use_fused_mhc = _deepseek_v4_supports_bw_fused_kernels()
 +    cfg.model.fine_grained_activation_offloading = False
 +    cfg.env_vars.pop("NVTE_CPU_OFFLOAD_V1", None)
 +    cfg.model.hybrid_layer_pattern = "WEWECEHECEHECEHE"
@@ -138,7 +139,6 @@ index 0000000..5edc1eb
 +def deepseek_v4_flash_pretrain_16gpu_bw1101_bf16_muon_test_config() -> ConfigContainer:
 +    """Return the BW1101-optimized 16-layer pretrain test config."""
 +    cfg = deepseek_v4_flash_pretrain_64gpu_gb200_bf16_muon_config()
-+    cfg.model.use_fused_mhc = _deepseek_v4_supports_bw_fused_kernels()
 +    cfg.model.fine_grained_activation_offloading = False
 +    cfg.env_vars.pop("NVTE_CPU_OFFLOAD_V1", None)
 +    cfg.model.hybrid_layer_pattern = "WEWECEHECEHECEHE"
@@ -155,7 +155,6 @@ index 0000000..5edc1eb
 +def deepseek_v4_flash_pretrain_16gpu_bw1101_fp8sc_test_config() -> ConfigContainer:
 +    """Return the BW1101-optimized 16-layer pretrain test config."""
 +    cfg = deepseek_v4_flash_pretrain_64gpu_gb200_fp8mx_config()
-+    cfg.model.use_fused_mhc = _deepseek_v4_supports_bw_fused_kernels()
 +    cfg.model.fine_grained_activation_offloading = False
 +    cfg.env_vars.pop("NVTE_CPU_OFFLOAD_V1", None)
 +    cfg.model.hybrid_layer_pattern = "WEWECEHECEHECEHE"
@@ -171,7 +170,6 @@ index 0000000..5edc1eb
 +def deepseek_v4_flash_sft_16gpu_bw1101_bf16_test_config() -> ConfigContainer:
 +    """Return the BW1101-optimized packed OpenMath SFT test config."""
 +    cfg = deepseek_v4_flash_sft_openmath_thinking_packed_gb200_config()
-+    cfg.model.use_fused_mhc = _deepseek_v4_supports_bw_fused_kernels()
 +    cfg.model.fine_grained_activation_offloading = False
 +    cfg.env_vars.pop("NVTE_CPU_OFFLOAD_V1", None)
 +    cfg.model.hybrid_layer_pattern = "WEWECEHECEHECEHE"
@@ -188,7 +186,6 @@ index 0000000..5edc1eb
 +def deepseek_v4_flash_peft_32gpu_bw1101_bf16_config() -> ConfigContainer:
 +    """Return the BW1101-optimized packed OpenMath LoRA config."""
 +    cfg = deepseek_v4_flash_peft_openmath_thinking_packed_gb200_config()
-+    cfg.model.use_fused_mhc = _deepseek_v4_supports_bw_fused_kernels()
 +
 +    cfg.env_vars = {
 +        **cfg.env_vars,
