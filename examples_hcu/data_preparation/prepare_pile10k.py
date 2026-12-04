@@ -53,6 +53,7 @@ import sys
 import time
 from pathlib import Path
 
+
 try:  # imported eagerly when available, checked lazily so --help works anywhere
     import numpy
     import pyarrow.parquet as pq
@@ -68,16 +69,16 @@ STAGES = ("jsonl", "preprocess")
 def require_data_libs() -> None:
     """Fail with an actionable message when numpy/pyarrow are unavailable."""
     if numpy is None or pq is None:
-        raise SystemExit(
-            "This program requires numpy and pyarrow. Install them with: pip install numpy pyarrow"
-        )
+        raise SystemExit("This program requires numpy and pyarrow. Install them with: pip install numpy pyarrow")
 
 
 def log(message: str) -> None:
+    """Write a prefixed progress message and flush stdout."""
     print(f"[prepare-pile10k] {message}", flush=True)
 
 
 def human(size: float) -> str:
+    """Format a byte count using binary units."""
     for unit in ("B", "KiB", "MiB", "GiB", "TiB"):
         if size < 1024 or unit == "TiB":
             return f"{size:.1f} {unit}"
@@ -151,9 +152,7 @@ def stage_jsonl(args: argparse.Namespace) -> Path:
             parquet = pq.ParquetFile(shard)
             columns = parquet.schema_arrow.names
             if args.text_column not in columns:
-                raise SystemExit(
-                    f"{shard} has no '{args.text_column}' column; found {columns}"
-                )
+                raise SystemExit(f"{shard} has no '{args.text_column}' column; found {columns}")
             for batch in parquet.iter_batches(batch_size=4096, columns=[args.text_column]):
                 for value in batch.column(0).to_pylist():
                     text = (value or "").strip()
@@ -184,8 +183,7 @@ def build_tokenizer_args(args: argparse.Namespace) -> list[str]:
     if args.tokenizer_type == "GPT2BPETokenizer":
         if not args.vocab_file or not args.merge_file:
             raise SystemExit(
-                "GPT2BPETokenizer needs --vocab-file and --merge-file "
-                "(openai-community/gpt2 vocab.json / merges.txt)."
+                "GPT2BPETokenizer needs --vocab-file and --merge-file (openai-community/gpt2 vocab.json / merges.txt)."
             )
         for label, value in (("--vocab-file", args.vocab_file), ("--merge-file", args.merge_file)):
             path = Path(value).expanduser()
@@ -195,9 +193,11 @@ def build_tokenizer_args(args: argparse.Namespace) -> list[str]:
         # This Megatron version routes GPT2BPETokenizer through MegatronTokenizer, which
         # asserts that a metadata.json sits next to the tokenizer. Without it the worker
         # dies and preprocess_data.py blocks forever on its result queue.
-        metadata = Path(args.tokenizer_metadata).expanduser() if args.tokenizer_metadata else Path(
-            str(args.vocab_file)
-        ).expanduser().parent / "metadata.json"
+        metadata = (
+            Path(args.tokenizer_metadata).expanduser()
+            if args.tokenizer_metadata
+            else Path(str(args.vocab_file)).expanduser().parent / "metadata.json"
+        )
         if not metadata.is_file():
             raise SystemExit(
                 f"GPT2BPETokenizer requires a tokenizer metadata file, but {metadata} is missing.\n"
@@ -221,6 +221,7 @@ def build_tokenizer_args(args: argparse.Namespace) -> list[str]:
 
 
 def stage_preprocess(args: argparse.Namespace) -> Path:
+    """Build the Megatron indexed dataset from JSONL and return its prefix."""
     prefix = Path(args.prefix)
     bin_path = prefix.with_name(prefix.name + ".bin")
     idx_path = prefix.with_name(prefix.name + ".idx")
@@ -269,9 +270,7 @@ def stage_preprocess(args: argparse.Namespace) -> Path:
         command = [
             "bash",
             "-lc",
-            "source {} >/dev/null 2>&1; exec {}".format(
-                env_script, " ".join(_shell_quote(part) for part in command)
-            ),
+            "source {} >/dev/null 2>&1; exec {}".format(env_script, " ".join(_shell_quote(part) for part in command)),
         ]
 
     log(f"preprocessing: {' '.join(command)}")
@@ -330,6 +329,7 @@ def report_indexed_dataset(prefix: Path) -> int:
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    """Parse command-line arguments and resolve the dataset output paths."""
     parser = argparse.ArgumentParser(
         description="Convert a local pile-10k parquet into my-gpt3_<shard>_text_document.{bin,idx}. "
         "Nothing is downloaded; point --parquet at the file you already have.",
@@ -403,19 +403,16 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     output_dir = Path(args.output_dir).expanduser().resolve()
     args.output_dir = str(output_dir)
     args.jsonl_path = str(
-        Path(args.jsonl_path).expanduser().resolve()
-        if args.jsonl_path
-        else output_dir / "pile-10k.jsonl"
+        Path(args.jsonl_path).expanduser().resolve() if args.jsonl_path else output_dir / "pile-10k.jsonl"
     )
     args.prefix = str(
-        Path(args.prefix).expanduser().resolve()
-        if args.prefix
-        else output_dir / f"my-gpt3_{args.shard}_text_document"
+        Path(args.prefix).expanduser().resolve() if args.prefix else output_dir / f"my-gpt3_{args.shard}_text_document"
     )
     return args
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Run the selected dataset preparation stages and return an exit code."""
     args = parse_args(argv)
     log(f"stage: {args.stage}   parquet: {args.parquet}   prefix: {args.prefix}")
 
