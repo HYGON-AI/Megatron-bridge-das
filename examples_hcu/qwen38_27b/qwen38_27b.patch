@@ -56,10 +56,10 @@ index 0000000..ea63d84da
 +]
 diff --git a/src/megatron/bridge/recipes/qwen_vl/bw1101/qwen38_vl.py b/src/megatron/bridge/recipes/qwen_vl/bw1101/qwen38_vl.py
 new file mode 100644
-index 0000000..e50056a42
+index 0000000..ff5146133
 --- /dev/null
 +++ b/src/megatron/bridge/recipes/qwen_vl/bw1101/qwen38_vl.py
-@@ -0,0 +1,52 @@
+@@ -0,0 +1,54 @@
 +# Copyright (c) 2026, NVIDIA CORPORATION.  All rights reserved.
 +# Copyright (c) 2026 Hygon Information Technology Co., Ltd.
 +# Modified by Hygon Information Technology Co., Ltd., 2026.
@@ -98,6 +98,8 @@ index 0000000..e50056a42
 +def qwen35_vl_27b_sft_16gpu_bw1101_bf16_config() -> ConfigContainer:
 +    """Return the BW1101 entry point for Qwen3.8-VL 27B full SFT (sixteen accelerators)."""
 +    cfg = qwen35_vl_27b_sft_16gpu_h100_bf16_config()
++    cfg.model.recompute_granularity = None
++    cfg.model.recompute_modules = None
 +    return cfg
 +
 +
