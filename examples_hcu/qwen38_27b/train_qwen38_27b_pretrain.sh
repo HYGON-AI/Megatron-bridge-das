@@ -25,6 +25,7 @@ RESET="\033[0m"
 # supported recipes
 SUPPORTED_RECIPES=(
     qwen35_vl_27b_pretrain_32gpu_bw1101_bf16_mock_config
+    qwen35_vl_27b_pretrain_32gpu_bw1300_bf16_mock_config
 )
 
 # Validate RECIPE argument
@@ -104,6 +105,9 @@ OPTIMIZER_CONFIG=(
 declare -A RECIPE_PARALLEL_CONFIG=(
     # BW1101 recipes
     [qwen35_vl_27b_pretrain_32gpu_bw1101_bf16_mock_config]="4 1 1"
+
+    # BW1300 recipes
+    [qwen35_vl_27b_pretrain_32gpu_bw1300_bf16_mock_config]="4 1 1"
 )
 
 PARALLEL_VALUES=${RECIPE_PARALLEL_CONFIG[${RECIPE}]:-}
