@@ -6,6 +6,9 @@
 | BW1101, 32 GPUs | `qwen35_vl_27b_pretrain_32gpu_bw1101_bf16_mock_config` | BF16 Adam |
 | BW1101, 16 GPUs | `qwen35_vl_27b_sft_16gpu_bw1101_bf16_config` | BF16 Adam |
 | BW1101, 8 GPUs | `qwen35_vl_27b_peft_8gpu_bw1101_bf16_config` | BF16 Adam |
+| BW1300, 32 GPUs | `qwen35_vl_27b_pretrain_32gpu_bw1300_bf16_mock_config` | BF16 Adam |
+| BW1300, 16 GPUs | `qwen35_vl_27b_sft_16gpu_bw1300_bf16_config` | BF16 Adam |
+| BW1300, 8 GPUs | `qwen35_vl_27b_peft_8gpu_bw1300_bf16_config` | BF16 Adam |
 
 
 ## 1、环境准备
