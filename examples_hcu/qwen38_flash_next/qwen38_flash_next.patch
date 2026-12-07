@@ -331,3 +331,16 @@ index 0000000000000000000000000000000000000000..02afe00f8f36270acda3e96dcfc60eda
 +
 +
 +__all__ = ["qwen38_flash_next_sft_16gpu_bw1300_bf16_test_config"]
+diff --git a/src/megatron/bridge/models/qwen/modeling_qwen4_exp/norms.py b/src/megatron/bridge/models/qwen/modeling_qwen4_exp/norms.py
+index 87dc757c3f1d6eb8b17121c38630c68f6826fe19..1eacb4700d56697249529704b256fd538ba27ad6 100644
+--- a/src/megatron/bridge/models/qwen/modeling_qwen4_exp/norms.py
++++ b/src/megatron/bridge/models/qwen/modeling_qwen4_exp/norms.py
+@@ -163,7 +163,7 @@ def _can_use_triton(x: Tensor, weight: Tensor) -> bool:
+     return (
+         triton is not None
+         and x.is_cuda
+-        and torch.version.hip is None
++        # and torch.version.hip is None
+         and 0 < x.numel() < 2**31  # Kernel offsets use signed 32-bit indexing.
+         and x.is_contiguous()
+         and weight.is_contiguous()
