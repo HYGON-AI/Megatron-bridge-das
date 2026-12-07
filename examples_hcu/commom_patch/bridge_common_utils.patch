@@ -1,8 +1,16 @@
 diff --git a/scripts/training/run_recipe.py b/scripts/training/run_recipe.py
-index 934b9e0f4ef7193a64d5fef6d8d617170f3e4c36..b31b94f50d317cf74090d0e39b174b35940e7335 100755
+index 934b9e0f4ef7193a64d5fef6d8d617170f3e4c36..1dd0e76a303800c0565d5c16d75e683774a370ea 100755
 --- a/scripts/training/run_recipe.py
 +++ b/scripts/training/run_recipe.py
-@@ -123,6 +123,8 @@ from megatron.bridge.recipes.utils.dataset_utils import (  # noqa: E402
+@@ -73,6 +73,7 @@ import json
+ import logging
+ import os
+ import sys
++from importlib.util import find_spec
+ from pathlib import Path
+ from typing import TYPE_CHECKING, Literal
+ 
+@@ -123,6 +124,8 @@ from megatron.bridge.recipes.utils.dataset_utils import (  # noqa: E402
      dataset_train_mode,
  )
  
@@ -11,7 +19,7 @@ index 934b9e0f4ef7193a64d5fef6d8d617170f3e4c36..b31b94f50d317cf74090d0e39b174b35
  
  if TYPE_CHECKING:
      from megatron.bridge.training.config import ConfigContainer
-@@ -598,6 +600,7 @@ def main(argv: list[str] | None = None) -> None:
+@@ -598,6 +601,7 @@ def main(argv: list[str] | None = None) -> None:
      recipe = sync_finetuning_cp_invariants(recipe, mode=configuration_mode)
      recipe = sync_offline_packing_alignment(recipe)
      recipe = sync_model_dataset_sequence_length(recipe)
@@ -19,6 +27,19 @@ index 934b9e0f4ef7193a64d5fef6d8d617170f3e4c36..b31b94f50d317cf74090d0e39b174b35
  
      native_energon_packing = getattr(getattr(recipe, "dataset", None), "packing_buffer_size", None) is not None
      step_func_name = args.step_func or recipe_step(
+@@ -606,6 +610,12 @@ def main(argv: list[str] | None = None) -> None:
+     )
+     step_func_name = _resolve_step_for_mode(step_func_name, args.mode)
+     forward_step = load_forward_step(step_func_name, mode=step_mode)
++    # HCU: name mHC/DSA kernels in profiler traces (free when not profiling).
++    if find_spec("megatron.bridge.profiler_annotate") is not None:
++        from megatron.bridge.profiler_annotate import install as install_profiler_annotations
++
++        install_profiler_annotations()
++
+     run_config(
+         config=recipe,
+         mode=execution_mode,
 diff --git a/src/megatron/bridge/common.py b/src/megatron/bridge/common.py
 new file mode 100644
 index 0000000000000000000000000000000000000000..c982ea958479075759ade89fc23e4a8fdc8cb66f
