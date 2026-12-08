@@ -193,6 +193,7 @@ done
 cd ${CURRENT_DIR}
 
 env_args=(
+    -x COLUMNS=198
     -x PATH
     -x LD_LIBRARY_PATH
     -x LOCAL_HF_PATH
