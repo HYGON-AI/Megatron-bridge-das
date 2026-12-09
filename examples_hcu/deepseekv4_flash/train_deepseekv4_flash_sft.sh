@@ -191,10 +191,7 @@ echo "======================================"
 # Apply the HCU patch, then run. patch_apply is idempotent; if the tree is in a
 # mixed state (e.g. a previously half-applied patch), revert everything and retry.
 cd ${MEGATRON_PATH}
-for p in examples_hcu/commom_patch/*.patch examples_hcu/deepseekv4_flash/deepseekv4_flash.patch; do
-    ./examples_hcu/commom_patch/patch_apply.sh "$p" ||
-        { ./examples_hcu/commom_patch/patch_revert.sh "$p" && ./examples_hcu/commom_patch/patch_apply.sh "$p"; }
-done
+./examples_hcu/commom_patch/patch_apply.sh examples_hcu/commom_patch/*.patch examples_hcu/deepseekv4_flash/deepseekv4_flash.patch
 cd ${CURRENT_DIR}
 
 env_args=(

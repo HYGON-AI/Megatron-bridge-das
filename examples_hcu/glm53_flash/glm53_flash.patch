@@ -79,10 +79,10 @@ index 0000000..c9d87c2
 +]
 diff --git a/src/megatron/bridge/recipes/glm5next/bw1101/glm53_flash.py b/src/megatron/bridge/recipes/glm5next/bw1101/glm53_flash.py
 new file mode 100644
-index 0000000..d6547e8
+index 0000000..b2339b5
 --- /dev/null
 +++ b/src/megatron/bridge/recipes/glm5next/bw1101/glm53_flash.py
-@@ -0,0 +1,394 @@
+@@ -0,0 +1,398 @@
 +# Copyright (c) 2026, NVIDIA CORPORATION.  All rights reserved.
 +# Copyright (c) 2026 Hygon Information Technology Co., Ltd.
 +# Modified by Hygon Information Technology Co., Ltd., 2026.
@@ -175,6 +175,7 @@ index 0000000..d6547e8
 +    cfg.model.moe_flex_dispatcher_backend = None
 +    cfg.model.moe_shared_expert_overlap = False
 +    cfg.model.moe_router_force_load_balancing = False
++    cfg.model.moe_megakernel_backend = "mega_moe"
 +    cfg.model.persist_layer_norm = True
 +    cfg.model.bias_dropout_fusion = True
 +    cfg.model.bias_activation_fusion = True
@@ -226,6 +227,7 @@ index 0000000..d6547e8
 +    cfg.env_vars = {
 +        **COMMON_RECIPE_ENV_VARS,
 +        "NVTE_USE_HIPBLASLT_GROUPEDGEMM": 1,
++        "PRIMUS_TURBO_MEGAMOE_RPC": 1,
 +    }
 +    return cfg
 +
@@ -285,6 +287,7 @@ index 0000000..d6547e8
 +    cfg.model.moe_router_force_load_balancing = False
 +    cfg.model.moe_permute_fusion = True
 +    cfg.model.moe_grouped_gemm = True
++    cfg.model.moe_megakernel_backend = "mega_moe"
 +    cfg.model.deallocate_pipeline_outputs = True
 +    cfg.model.persist_layer_norm = True
 +    cfg.model.bias_dropout_fusion = True
@@ -358,6 +361,7 @@ index 0000000..d6547e8
 +        "TORCH_NCCL_AVOID_RECORD_STREAMS": 1,
 +        "USE_MNNVL": 1,
 +        "NVTE_USE_HIPBLASLT_GROUPEDGEMM": 1,
++        "PRIMUS_TURBO_MEGAMOE_RPC": 1,
 +    }
 +    return cfg
 +

@@ -1,0 +1,451 @@
+diff --git a/3rdparty/Megatron-LM/megatron/core/transformer/moe/megakernel/factory.py b/3rdparty/Megatron-LM/megatron/core/transformer/moe/megakernel/factory.py
+index 27cc607..63a73e9 100644
+--- a/3rdparty/Megatron-LM/megatron/core/transformer/moe/megakernel/factory.py
++++ b/3rdparty/Megatron-LM/megatron/core/transformer/moe/megakernel/factory.py
+@@ -29,6 +29,16 @@ def build_megakernel_backend(
+     do not acquire optional megakernel dependencies.
+     """
+     backend = config.moe_megakernel_backend
++    if backend == "mega_moe":
++        from megatron.core.transformer.moe.megakernel.megamoe.mega_moe import PrimusTurboMegaMoE
++
++        return PrimusTurboMegaMoE(
++            config=config,
++            ep_group=ep_group,
++            routed_experts=routed_experts,
++            shared_experts=shared_experts,
++            num_local_experts=num_local_experts,
++        )
+     if backend == "mok":
+         from megatron.core.transformer.moe.megakernel.mok.backend import MoKMegakernel
+ 
+@@ -45,7 +55,7 @@ def build_megakernel_backend(
+ def prepare_megakernel_shared_expert_config(config: TransformerConfig) -> TransformerConfig:
+     """Return the config used to construct backend-compatible shared experts."""
+     backend = config.moe_megakernel_backend
+-    if backend is None:
++    if backend in (None, "mega_moe"):
+         return config
+     if backend == "mok":
+         from megatron.core.transformer.moe.megakernel.mok.weights import (
+@@ -59,7 +69,7 @@ def prepare_megakernel_shared_expert_config(config: TransformerConfig) -> Transf
+ def megakernel_shared_expert_init_context(config: TransformerConfig):
+     """Return the backend-specific context used to construct shared experts."""
+     backend = config.moe_megakernel_backend
+-    if backend is None:
++    if backend in (None, "mega_moe"):
+         return nullcontext()
+     if backend == "mok":
+         from megatron.core.fp8_utils import get_fp8_disabled_context
+diff --git a/3rdparty/Megatron-LM/megatron/core/transformer/moe/megakernel/megamoe/__init__.py b/3rdparty/Megatron-LM/megatron/core/transformer/moe/megakernel/megamoe/__init__.py
+new file mode 100644
+index 0000000..ab88d58
+--- /dev/null
++++ b/3rdparty/Megatron-LM/megatron/core/transformer/moe/megakernel/megamoe/__init__.py
+@@ -0,0 +1,3 @@
++# Copyright (c) 2026 Hygon Information Technology Co., Ltd.
++# SPDX-License-Identifier: Apache-2.0
++"""Primus-Turbo MegaMoE backend for the MCore MoE megakernel interface."""
+diff --git a/3rdparty/Megatron-LM/megatron/core/transformer/moe/megakernel/megamoe/mega_moe.py b/3rdparty/Megatron-LM/megatron/core/transformer/moe/megakernel/megamoe/mega_moe.py
+new file mode 100644
+index 0000000..c0dc15e
+--- /dev/null
++++ b/3rdparty/Megatron-LM/megatron/core/transformer/moe/megakernel/megamoe/mega_moe.py
+@@ -0,0 +1,88 @@
++# Copyright (c) 2026 Hygon Information Technology Co., Ltd.
++# SPDX-License-Identifier: Apache-2.0
++"""Primus-Turbo backend for native MCore MoE layers."""
++
++from __future__ import annotations
++
++import weakref
++from typing import TYPE_CHECKING
++
++import torch
++from torch import nn
++from torch.distributed import ProcessGroup
++
++from megatron.core.transformer.moe.megakernel.backend import MegakernelBackend
++from megatron.core.transformer.moe.megakernel.megamoe.packed_experts import MegaMoEPackedExperts
++
++if TYPE_CHECKING:
++    from megatron.core.transformer.transformer_config import TransformerConfig
++
++
++class PrimusTurboMegaMoE(MegakernelBackend):
++    """Execute fused dispatch/GEMM/combine with native packed parameters."""
++
++    def __init__(
++        self,
++        *,
++        config: TransformerConfig,
++        ep_group: ProcessGroup,
++        routed_experts: nn.Module,
++        shared_experts: nn.Module | None,
++        num_local_experts: int,
++    ) -> None:
++        super().__init__()
++        if not isinstance(routed_experts, MegaMoEPackedExperts):
++            raise TypeError("MegaMoE requires packed expert parameters")
++        self.ep_group = ep_group
++        self.topk = config.moe_router_topk
++        self.num_experts = config.num_moe_experts
++        self._routed_experts = weakref.ref(routed_experts)
++        self._shared_experts = weakref.ref(shared_experts) if shared_experts is not None else None
++
++        precision = (config.moe_megakernel_backend_config or {}).get("precision", "bf16")
++        if precision == "mxfp8":
++            from primus_turbo.pytorch.ops.moe.fused_mega_moe_fp8 import (
++                fused_mega_moe_fp8_stage1,
++                fused_mega_moe_fp8_stage2,
++            )
++
++            self.stage1, self.stage2 = fused_mega_moe_fp8_stage1, fused_mega_moe_fp8_stage2
++        else:
++            from primus_turbo.pytorch.ops.moe.fused_mega_moe import (
++                fused_mega_moe_stage1,
++                fused_mega_moe_stage2,
++            )
++
++            self.stage1, self.stage2 = fused_mega_moe_stage1, fused_mega_moe_stage2
++
++    def forward(
++        self,
++        hidden_states: torch.Tensor,
++        probs: torch.Tensor,
++        routing_map: torch.Tensor,
++        padding_mask: torch.Tensor | None = None,
++    ) -> torch.Tensor:
++        """Run native router selections through the two fused expert stages."""
++        x = hidden_states.reshape(-1, hidden_states.shape[-1]).contiguous()
++        probs = probs.reshape(x.shape[0], self.num_experts)
++        routing_map = routing_map.reshape_as(probs).bool()
++
++        indices = probs.masked_fill(~routing_map, float("-inf")).topk(self.topk, dim=-1).indices
++        valid = routing_map.gather(-1, indices)
++        if padding_mask is not None:
++            valid = valid & ~padding_mask.transpose(0, 1).reshape(-1, 1).bool()
++        weights = probs.gather(-1, indices).masked_fill(~valid, 0).float().contiguous()
++        indices = indices.masked_fill(~valid, -1).contiguous()
++
++        experts = self._routed_experts()
++        # Invoke the actual parameter owner's forward so DDP waits for each gather.
++        state = self.stage1(x.to(torch.bfloat16), indices, weights, experts.linear_fc1(), self.ep_group)
++        output = self.stage2(*state, indices, weights, experts.linear_fc2(), self.ep_group)
++        output = output.reshape_as(hidden_states).to(hidden_states.dtype)
++        if self._shared_experts is not None:
++            output = output + self._shared_experts()(hidden_states)
++        return output
++
++    def sharded_state_dict(self, prefix="", sharded_offsets=(), metadata=None) -> dict:
++        """The MoELayer's native experts own checkpoint parameters."""
++        return {}
+diff --git a/3rdparty/Megatron-LM/megatron/core/transformer/moe/megakernel/megamoe/packed_experts.py b/3rdparty/Megatron-LM/megatron/core/transformer/moe/megakernel/megamoe/packed_experts.py
+new file mode 100644
+index 0000000..8298b9c
+--- /dev/null
++++ b/3rdparty/Megatron-LM/megatron/core/transformer/moe/megakernel/megamoe/packed_experts.py
+@@ -0,0 +1,121 @@
++# Copyright (c) 2026 Hygon Information Technology Co., Ltd.
++# SPDX-License-Identifier: Apache-2.0
++"""Packed, optimizer-owned parameters for the Primus-Turbo MoE backend."""
++
++from __future__ import annotations
++
++from contextlib import nullcontext
++
++import torch
++from torch import nn
++
++from megatron.core.dist_checkpointing.mapping import ShardedTensor
++from megatron.core.process_groups_config import ProcessGroupCollection
++from megatron.core.tensor_parallel.layers import set_tensor_model_parallel_attributes
++from megatron.core.tensor_parallel.random import get_cuda_rng_tracker, get_expert_parallel_rng_tracker_name
++from megatron.core.transformer.module import MegatronModule
++from megatron.core.transformer.transformer_config import TransformerConfig
++
++
++class PackedExpertLinear(MegatronModule):
++    """Own one contiguous [local_experts, out, in] parameter."""
++
++    mega_moe_packed_weight = True
++
++    def __init__(
++        self,
++        config: TransformerConfig,
++        shape: tuple[int, int, int],
++        partition_dim: int,
++    ) -> None:
++        super().__init__(config)
++        device = torch.device("cpu") if config.use_cpu_initialization else torch.cuda.current_device()
++        self.weight = nn.Parameter(torch.empty(shape, dtype=config.params_dtype, device=device))
++        self.weight.allreduce = config.expert_model_parallel_size == 1
++        set_tensor_model_parallel_attributes(self.weight, True, partition_dim + 1, 1)
++        # Bridge's HF mappings operate on individual expert views.
++        self.tensor_model_parallel = True
++        self.partition_dim = partition_dim
++
++    def __getattr__(self, name: str):
++        if name.startswith("weight") and name[6:].isdigit():
++            weight = super().__getattr__("weight")
++            index = int(name[6:])
++            if index < weight.shape[0]:
++                return weight.detach()[index]
++        return super().__getattr__(name)
++
++    def forward(self) -> torch.Tensor:
++        """Expose the actual Parameter through the native DDP gather boundary."""
++        return self.weight
++
++
++class MegaMoEPackedExperts(MegatronModule):
++    """EP-local packed experts with canonical FC1/FC2 parameter names."""
++
++    def __init__(
++        self,
++        config: TransformerConfig,
++        num_local_experts: int,
++        pg_collection: ProcessGroupCollection,
++    ) -> None:
++        super().__init__(config)
++        self.ep_group = pg_collection.ep
++        self.expt_dp_group = pg_collection.expt_dp
++        self.tp_group = pg_collection.expt_tp
++        self.num_local_experts = num_local_experts
++        hidden = config.hidden_size
++        intermediate = config.moe_ffn_hidden_size
++        self.linear_fc1 = PackedExpertLinear(config, (num_local_experts, 2 * intermediate, hidden), 0)
++        self.linear_fc2 = PackedExpertLinear(config, (num_local_experts, hidden, intermediate), 1)
++        if config.perform_initialization:
++            self.reset_parameters()
++
++    @torch.no_grad()
++    def reset_parameters(self) -> None:
++        """Initialize in native expert order using the expert-parallel RNG."""
++        weights = (
++            (self.linear_fc1.weight, self.config.init_method),
++            (self.linear_fc2.weight, self.config.output_layer_init_method),
++        )
++        if self.config.use_cpu_initialization:
++            start = self.ep_group.rank() * self.num_local_experts
++            for weight, init_method in weights:
++                master = torch.empty(weight.shape[1:], dtype=torch.float32)
++                for expert in range(self.config.num_moe_experts):
++                    init_method(master)
++                    if start <= expert < start + self.num_local_experts:
++                        weight[expert - start].copy_(master)
++            return
++
++        tracker = get_cuda_rng_tracker()
++        context = tracker.fork(get_expert_parallel_rng_tracker_name()) if tracker.is_initialized() else nullcontext()
++        with context:
++            for weight, init_method in weights:
++                for expert_weight in weight:
++                    init_method(expert_weight)
++
++    def backward_dw(self) -> None:
++        """The Primus-Turbo autograd operator computes expert wgrad."""
++
++    def sharded_state_dict(self, prefix="", sharded_offsets=(), metadata=None) -> dict:
++        """Save the complete expert axis as one contiguous EP shard."""
++        if (metadata or {}).get("singleton_local_shards", False):
++            raise ValueError("MegaMoE packed checkpoints require singleton_local_shards=False")
++        state = {}
++        ep_axis = len(sharded_offsets)
++        replica_id = (0, 0, self.expt_dp_group.rank())
++        for name in ("linear_fc1", "linear_fc2"):
++            # Match the native TEGroupedMLP global sharded key at TP/ETP=1.
++            param = getattr(self, name).weight
++            local_key = f"{prefix}{name}.weight"
++            global_key = f"{prefix}experts.{name}.weight"
++            state[local_key] = ShardedTensor.from_rank_offsets(
++                global_key,
++                param,
++                *sharded_offsets,
++                (ep_axis, self.ep_group.rank(), self.ep_group.size()),
++                replica_id=replica_id,
++                prepend_axis_num=ep_axis,
++            )
++        return state
+diff --git a/3rdparty/Megatron-LM/megatron/core/transformer/moe/moe_layer.py b/3rdparty/Megatron-LM/megatron/core/transformer/moe/moe_layer.py
+index fbc519b..74aa4bf 100644
+--- a/3rdparty/Megatron-LM/megatron/core/transformer/moe/moe_layer.py
++++ b/3rdparty/Megatron-LM/megatron/core/transformer/moe/moe_layer.py
+@@ -415,12 +415,17 @@ class MoELayer(TEPartialCaptureMoEMixin, BaseMoELayer):
+                 )
+ 
+         # Initialize experts
+-        self.experts = self.submodules.experts(
+-            self.num_local_experts,
+-            self.config,
+-            pg_collection=pg_collection,
+-            name=(name + ".experts") if name is not None else None,
+-        )
++        if config.moe_megakernel_backend == "mega_moe":
++            from megatron.core.transformer.moe.megakernel.megamoe.packed_experts import MegaMoEPackedExperts
++
++            self.experts = MegaMoEPackedExperts(config, self.num_local_experts, pg_collection)
++        else:
++            self.experts = self.submodules.experts(
++                self.num_local_experts,
++                self.config,
++                pg_collection=pg_collection,
++                name=(name + ".experts") if name is not None else None,
++            )
+ 
+         comm_manager = getattr(self.token_dispatcher, "_comm_manager", None)
+         if isinstance(comm_manager, VirtualExpertLoadBalancer):
+diff --git a/3rdparty/Megatron-LM/megatron/core/transformer/transformer_config.py b/3rdparty/Megatron-LM/megatron/core/transformer/transformer_config.py
+index 093dd73..2ea6da1 100644
+--- a/3rdparty/Megatron-LM/megatron/core/transformer/transformer_config.py
++++ b/3rdparty/Megatron-LM/megatron/core/transformer/transformer_config.py
+@@ -974,7 +974,7 @@ class TransformerConfig(ModelParallelConfig):
+ 
+     moe_megakernel_backend: Optional[str] = None
+     """Optional backend that replaces MoE dispatch, expert computation, and combine.
+-    Supported values: None and "mok". When set, the megakernel owns dispatch/combine;
++    Supported values: None, "mok", and "mega_moe". When set, the megakernel owns dispatch/combine;
+     moe_token_dispatcher_type and moe_flex_dispatcher_backend do not select its transport.
+     """
+ 
+@@ -3007,9 +3007,9 @@ class TransformerConfig(ModelParallelConfig):
+                     f"moe_shared_expert_overlap only works with alltoall or flex token dispatcher."
+                 )
+ 
+-        if self.moe_megakernel_backend not in (None, "mok"):
++        if self.moe_megakernel_backend not in (None, "mok", "mega_moe"):
+             raise ValueError(
+-                "moe_megakernel_backend must be None or 'mok', got "
++                "moe_megakernel_backend must be None, 'mok', or 'mega_moe', got "
+                 f"{self.moe_megakernel_backend!r}"
+             )
+         if self.moe_megakernel_backend is None and self.moe_megakernel_backend_config:
+@@ -3017,6 +3017,41 @@ class TransformerConfig(ModelParallelConfig):
+                 "moe_megakernel_backend_config requires moe_megakernel_backend to be set"
+             )
+ 
++        if self.moe_megakernel_backend == "mega_moe":
++            options = self.moe_megakernel_backend_config or {}
++            if options.keys() - {"precision"} or options.get("precision", "bf16") not in ("bf16", "mxfp8"):
++                raise ValueError("MegaMoE accepts only precision='bf16' or 'mxfp8'")
++            requirements = {
++                "ordinary BF16 parameters": self.bf16 and not self.fp16
++                and self.fp8 is None and not self.fp8_param and self.fp4 is None and not self.fp4_param,
++                "native grouped GEMM": self.moe_grouped_gemm and not self.moe_single_grouped_weight
++                and not self.moe_use_grouped_tensor and not self.use_transformer_engine_op_fuser,
++                "TP=ETP=1": self.tensor_model_parallel_size == self.expert_tensor_parallel_size == 1,
++                "EP in [2, 16]": 2 <= self.expert_model_parallel_size <= 16,
++                "SwiGLU": self.gated_linear_unit and self.activation_func == F.silu,
++                "bias-free experts": not self.add_bias_linear,
++                "gate/up weights without interleaving": self.moe_mlp_glu_interleave_size is None,
++                "standard SwiGLU": self.glu_linear_offset == 0 and self.activation_func_tanh_clamp_scale is None,
++                "no capacity dropping": self.moe_expert_capacity_factor is None,
++                "no expert quantization padding": not self.moe_router_padding_for_quantization,
++                "no latent MoE": self.moe_latent_size is None,
++                "no probabilistic input scaling": not self.moe_apply_probs_on_input,
++                "no virtual expert balancing": not self.moe_virtual_expert_load_balance,
++                "no shared-expert overlap": not self.moe_shared_expert_overlap,
++                "no fine-grained EP overlap": not self.overlap_moe_expert_parallel_comm,
++                "no dispatch/wgrad overlap": not self.overlap_dispatch_backward_with_experts_wgrad,
++                "no delayed wgrad": not self.delay_wgrad_compute,
++                "no shortcut MoE": not self.moe_shortcut_connection,
++                "no GTP rematerialization": self.gtp_weight_remat_size == self.expert_gtp_weight_remat_size == 1,
++                "no shared-expert-only recompute": "shared_experts" not in (self.recompute_modules or []),
++                "no meta initialization": not self.init_model_with_meta_device,
++                "eager training path": self.cuda_graph_impl == "none"
++                and self.transformer_impl != "inference_optimized",
++            }
++            unsupported = [name for name, valid in requirements.items() if not valid]
++            if unsupported:
++                raise ValueError("MegaMoE requires " + ", ".join(unsupported))
++
+         if self.moe_megakernel_backend == "mok":
+             if self.moe_router_dtype == "fp64":
+                 raise ValueError("MOK does not support moe_router_dtype='fp64'; use 'fp32' instead")
+diff --git a/src/megatron/bridge/models/conversion/model_bridge.py b/src/megatron/bridge/models/conversion/model_bridge.py
+index 7b4efcf..7d66b25 100644
+--- a/src/megatron/bridge/models/conversion/model_bridge.py
++++ b/src/megatron/bridge/models/conversion/model_bridge.py
+@@ -118,8 +118,18 @@ def _named_conversion_parameters(
+     exclude_param_patterns: tuple[str, ...] = (),
+ ) -> Iterable[tuple[str, torch.Tensor]]:
+     """Iterate parameters and persistent buffers outside excluded module subtrees."""
++    def conversion_weights():
++        for name, param in model.named_parameters():
++            parent, _, leaf = name.rpartition(".")
++            if leaf == "weight" and getattr(model.get_submodule(parent), "mega_moe_packed_weight", False):
++                # Existing per-expert HF mappings retain their local/global expert numbering.
++                for index, view in enumerate(param.detach().unbind(0)):
++                    yield f"{name}{index}", view
++            else:
++                yield name, param
++
+     parameters: Iterable[tuple[str, torch.Tensor]] = itertools.chain(
+-        model.named_parameters(), persistent_buffers(model)
++        conversion_weights(), persistent_buffers(model)
+     )
+     if exclude_param_patterns:
+         parameters = (
+@@ -2785,7 +2795,7 @@ class MegatronModelBridge(
+         global_name_set = set(sorted_global_param_names_all_pp_ranks)
+ 
+         for vp_stage, model in enumerate(megatron_model):
+-            for local_name, _ in itertools.chain(model.named_parameters(), persistent_buffers(model)):
++            for local_name, _ in _named_conversion_parameters(model):
+                 if "_extra_state" in local_name or self._is_adapter_param_name(local_name):
+                     continue
+ 
+@@ -2901,7 +2911,7 @@ class MegatronModelBridge(
+ 
+         # 3) Fill tasks for params that are local to this rank.
+         for vp_stage, model in enumerate(megatron_model):
+-            for local_name, _ in itertools.chain(model.named_parameters(), persistent_buffers(model)):
++            for local_name, _ in _named_conversion_parameters(model):
+                 if "_extra_state" in local_name or self._is_adapter_param_name(local_name):
+                     continue
+ 
+diff --git a/src/megatron/bridge/training/config.py b/src/megatron/bridge/training/config.py
+index 1c1d3bd..e410fc6 100644
+--- a/src/megatron/bridge/training/config.py
++++ b/src/megatron/bridge/training/config.py
+@@ -2479,6 +2479,18 @@ def runtime_config_update(cfg: ConfigContainer) -> None:
+         cfg.comm_overlap.finalize()
+         cfg.comm_overlap.setup(cfg.model, cfg.optimizer, cfg.ddp)
+ 
++    transformer = getattr(cfg.model, "transformer", cfg.model)
++    if getattr(transformer, "moe_megakernel_backend", None) == "mega_moe":
++        if cfg.ddp.use_megatron_fsdp or cfg.dist.use_torch_fsdp2:
++            raise ValueError("MegaMoE packed parameters require standard Megatron DDP")
++        if not cfg.ddp.grad_reduce_in_fp32:
++            # The packed expert main_grad is FP32 while the configured reduction buffer
++            # can remain BF16. DDP handles the conversion at reduction time.
++            pattern = "*experts.linear_fc[12].weight"
++            patterns = cfg.ddp.param_name_patterns_for_fp32_local_accumulation
++            if pattern not in patterns and "all" not in patterns:
++                cfg.ddp.param_name_patterns_for_fp32_local_accumulation = (*patterns, pattern)
++
+     # Normalize distribution and validate only after explicit overlap overrides
+     # have replaced inherited recipe settings, and before model construction.
+     cfg.validate()
+diff --git a/src/megatron/bridge/training/train.py b/src/megatron/bridge/training/train.py
+index 6e2783b..bcf5296 100644
+--- a/src/megatron/bridge/training/train.py
++++ b/src/megatron/bridge/training/train.py
+@@ -1030,6 +1030,17 @@ def train_step(
+     timers("optimizer", log_level=1).start(barrier=optim_config.barrier_with_L1_time)
+     update_successful, grad_norm, num_zeros_in_grad = optimizer.step()
+ 
++    # Quantized expert weight caches must follow the BF16 optimizer update.
++    transformer = getattr(cfg.model, "transformer", cfg.model)
++    if (
++        update_successful
++        and getattr(transformer, "moe_megakernel_backend", None) == "mega_moe"
++        and (transformer.moe_megakernel_backend_config or {}).get("precision") == "mxfp8"
++    ):
++        from primus_turbo.pytorch.kernels.fused_mega_moe import advance_weight_generation
++
++        advance_weight_generation()
++
+     # get max attention logit for logging and run clip_qk()
+     # Part of MuonClip Optimizer step
+     log_max_attention_logit = None
