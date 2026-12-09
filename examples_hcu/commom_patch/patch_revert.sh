@@ -1,12 +1,4 @@
 #!/bin/bash
-# Revert one examples_hcu patch, so the patch can be applied cleanly again.
-#
-# Hunk-level first: reverse-applying the patch keeps any other patch's hunks in
-# the same file intact, which matters now that patches are grouped by feature
-# (a feature group and a model patch may both touch, say, conversion/arguments.py).
-# If the tree does not match the patch exactly, fall back to restoring every file
-# the patch touches.
-# usage: patch_revert.sh <patch-file>
 set -euo pipefail
 cd "$(dirname "$0")/../.."                 # this script lives in examples_hcu/commom_patch/
 ROOT=$(pwd -P)
@@ -41,6 +33,10 @@ revert_path() {
         rm -rf "${1:+$1/}$rel"
     fi
 }
+
+echo -e "${YELLOW}[Patch] WARNING: $PATCH does not reverse-apply; restoring whole files.${RESET}" >&2
+echo -e "${YELLOW}[Patch]          hunks other patches contribute to these files are lost;${RESET}" >&2
+echo -e "${YELLOW}[Patch]          re-run patch_apply.sh on the full group afterwards.${RESET}" >&2
 
 while read -r _added _removed path; do
     [ -n "${path:-}" ] || continue
