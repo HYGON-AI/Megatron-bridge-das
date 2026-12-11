@@ -1,9 +1,9 @@
 diff --git a/src/megatron/bridge/profiler_annotate.py b/src/megatron/bridge/profiler_annotate.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..a872b7f639db35464e81d5089105374cb89123e1
+index 0000000000000000000000000000000000000000..2bf46def597fe2f838ac4f8a79d0cfddcf6b6a30
 --- /dev/null
 +++ b/src/megatron/bridge/profiler_annotate.py
-@@ -0,0 +1,851 @@
+@@ -0,0 +1,922 @@
 +# Copyright (c) 2026, NVIDIA CORPORATION.  All rights reserved.
 +# Copyright (c) 2026 Hygon Information Technology Co., Ltd.
 +#
@@ -56,6 +56,7 @@ index 0000000000000000000000000000000000000000..a872b7f639db35464e81d5089105374c
 +from collections import defaultdict
 +from itertools import count
 +from pathlib import Path
++from typing import NamedTuple
 +
 +import torch
 +from torch.autograd import profiler as _profiler
@@ -63,299 +64,280 @@ index 0000000000000000000000000000000000000000..a872b7f639db35464e81d5089105374c
 +
 +from megatron.core.utils import is_te_min_version
 +
-+_MCORE = "megatron.core"
-+_MHC_UNFUSED = f"{_MCORE}.transformer.hyper_connection"
-+_MHC_FUSED = f"{_MCORE}.fusions.fused_mhc_kernels"
-+_KDA_FLA = "fla.ops.kda.chunk"
-+_KDA_FT = "flash_train.torch.kda"
-+_NORM_FLA = "fla.modules.fused_norm_gate"
-+_GDN_UNFUSED = f"{_MCORE}.ssm.gated_delta_net.gdn"
-+_GDN_FUSED = f"{_MCORE}.fusions.fused_pre_gated_delta_rule"
-+_GDN_FLA = "fla.ops.gated_delta_rule.chunk"
-+_CSA_UNFUSED = f"{_MCORE}.transformer.experimental_attention_variant.csa"
-+_CSA_FUSED = f"{_MCORE}.transformer.experimental_attention_variant.csa_utils.fused_sparse_attention"
-+_DSA_CUDNN = f"{_MCORE}.transformer.experimental_attention_variant.dsa_cudnn_kernels"
-+_CSA_PACKED = f"{_MCORE}.transformer.experimental_attention_variant.csa_utils.packed_sparse_attention"
-+_DSV4_ATTN = f"{_MCORE}.transformer.experimental_attention_variant.deepseek_v4_hybrid_attention"
-+_CSA_OUT_ROPE = f"{_MCORE}.ops.attention.csa.output_rope"
-+_MLA_ROPE = f"{_MCORE}.fusions.fused_mla_yarn_rope_apply"
-+_MOE_A2A = f"{_MCORE}.transformer.moe.fused_a2a"
-+_MOE_UTILS = f"{_MCORE}.transformer.moe.moe_utils"
-+_MOE_EXPERTS = f"{_MCORE}.transformer.moe.experts"
-+_TP_LAYERS = f"{_MCORE}.tensor_parallel.layers"
-+_GRAD_BUFFER = f"{_MCORE}.distributed.param_and_grad_buffer"
-+_FINALIZE_GRADS = f"{_MCORE}.distributed.finalize_model_grads"
-+_TE = "transformer_engine.pytorch"
-+_TE_OPS = f"{_TE}.ops"
-+_TE_BASIC = f"{_TE_OPS}.basic"
-+_TE_FUSED = f"{_TE_OPS}.fused"
-+_TE_GEMM = "transformer_engine.pytorch.cpp_extensions.gemm"
-+_TE_TORCH = "transformer_engine_torch"
++_FT     = "flash_train.torch"
++_FLA    = "fla"
++_TE     = "transformer_engine"
++_MCORE  = "megatron.core"
 +
 +
 +# Dotted path -> range name, (forward, autograd-generated backward), or phase template.
 +_TARGETS = {
 +    # mHC, native torch implementation
-+    f"{_MHC_UNFUSED}.SinkhornKnopp.forward": "SinkhornNative::forward",
-+    f"{_MHC_UNFUSED}.SinkhornKnopp.backward": "SinkhornNative::backward",
-+    f"{_MHC_UNFUSED}.native_h_aggregate": (
++    f"{_MCORE}.transformer.hyper_connection.SinkhornKnopp.forward": "SinkhornNative::forward",
++    f"{_MCORE}.transformer.hyper_connection.SinkhornKnopp.backward": "SinkhornNative::backward",
++    f"{_MCORE}.transformer.hyper_connection.native_h_aggregate": (
 +        "HAggregateNative::forward",
 +        "HAggregateNative::backward",
 +    ),
-+    f"{_MHC_FUSED}._torch_h_aggregate_bwd": "HAggregateNative::backward",
-+    f"{_MHC_UNFUSED}.native_h_post_bda": (
++    f"{_MCORE}.fusions.fused_mhc_kernels._torch_h_aggregate_bwd": "HAggregateNative::backward",
++    f"{_MCORE}.transformer.hyper_connection.native_h_post_bda": (
 +        "HPostBDANative::forward",
 +        "HPostBDANative::backward",
 +    ),
-+    f"{_MHC_FUSED}._torch_h_post_bda_bwd": "HPostBDANative::backward",
-+    f"{_MHC_UNFUSED}.HyperConnectionModule._projection_and_get_norm": (
++    f"{_MCORE}.fusions.fused_mhc_kernels._torch_h_post_bda_bwd": "HPostBDANative::backward",
++    f"{_MCORE}.transformer.hyper_connection.HyperConnectionModule._projection_and_get_norm": (
 +        "ProjRmsComputeHNative::forward",
 +        "ProjRmsComputeHNative::backward",
 +    ),
-+    f"{_MHC_UNFUSED}.HyperConnectionModule._compute_h": (
++    f"{_MCORE}.transformer.hyper_connection.HyperConnectionModule._compute_h": (
 +        "ProjRmsComputeHNative::forward",
 +        "ProjRmsComputeHNative::backward",
 +    ),
-+    f"{_MHC_FUSED}._torch_proj_rms_compute_h": (
++    f"{_MCORE}.fusions.fused_mhc_kernels._torch_proj_rms_compute_h": (
 +        "ProjRmsComputeHNative::forward",
 +        "ProjRmsComputeHNative::backward",
 +    ),
 +
-+    f"{_MHC_UNFUSED}.BroadcastTensorFused.forward": "BroadcastTensorFused::forward",
-+    f"{_MHC_UNFUSED}.BroadcastTensorFused.backward": "BroadcastTensorFused::backward",
-+    f"{_MHC_UNFUSED}.native_fused_add_3": "FusedAdd3Native::{phase}",
-+    f"{_MHC_UNFUSED}.learned_output_contract": (
++    f"{_MCORE}.transformer.hyper_connection.BroadcastTensorFused.forward": "BroadcastTensorFused::forward",
++    f"{_MCORE}.transformer.hyper_connection.BroadcastTensorFused.backward": "BroadcastTensorFused::backward",
++    f"{_MCORE}.transformer.hyper_connection.native_fused_add_3": "FusedAdd3Native::{phase}",
++    f"{_MCORE}.transformer.hyper_connection.learned_output_contract": (
 +        "LearnedOutputContract::forward",
 +        "LearnedOutputContract::backward",
 +    ),
 +
 +    # mHC, fused triton kernels
-+    f"{_MHC_FUSED}._triton_sinkhorn_fwd": "SinkhornTriton::forward",
-+    f"{_MHC_FUSED}._triton_sinkhorn_bwd": "SinkhornTriton::backward",
++    f"{_MCORE}.fusions.fused_mhc_kernels._triton_sinkhorn_fwd": "SinkhornTriton::forward",
++    f"{_MCORE}.fusions.fused_mhc_kernels._triton_sinkhorn_bwd": "SinkhornTriton::backward",
 +    # H aggregate backward uses the selected cuTile or native implementation.
-+    f"{_MHC_FUSED}._triton_h_aggregate_fwd": "HAggregateTriton::forward",
-+    f"{_MHC_FUSED}._triton_h_post_bda_fwd": "HPostBDATriton::forward",
-+    f"{_MHC_FUSED}._triton_h_post_bda_bwd": "HPostBDATriton::backward",
++    f"{_MCORE}.fusions.fused_mhc_kernels._triton_h_aggregate_fwd": "HAggregateTriton::forward",
++    f"{_MCORE}.fusions.fused_mhc_kernels._triton_h_post_bda_fwd": "HPostBDATriton::forward",
++    f"{_MCORE}.fusions.fused_mhc_kernels._triton_h_post_bda_bwd": "HPostBDATriton::backward",
 +
 +    # mHC, fused cutile kernels
-+    f"{_MHC_FUSED}._cutile_sinkhorn_fwd": "SinkhornCutile::forward",
-+    f"{_MHC_FUSED}._cutile_sinkhorn_bwd": "SinkhornCutile::backward",
-+    f"{_MHC_FUSED}._cutile_h_aggregate_fwd": "HAggregateCutile::forward",
-+    f"{_MHC_FUSED}._cutile_h_aggregate_bwd": "HAggregateCutile::backward",
-+    f"{_MHC_FUSED}._cutile_h_post_bda_fwd": "HPostBDACutile::forward",
-+    f"{_MHC_FUSED}._cutile_h_post_bda_bwd": "HPostBDACutile::backward",
-+    f"{_MHC_FUSED}._cutile_proj_rms_compute_h_fwd": "ProjRmsComputeHCutile::forward",
-+    f"{_MHC_FUSED}._cutile_fused_compute_h_proj_rms_bwd": "ProjRmsComputeHCutile::backward",
++    f"{_MCORE}.fusions.fused_mhc_kernels._cutile_sinkhorn_fwd": "SinkhornCutile::forward",
++    f"{_MCORE}.fusions.fused_mhc_kernels._cutile_sinkhorn_bwd": "SinkhornCutile::backward",
++    f"{_MCORE}.fusions.fused_mhc_kernels._cutile_h_aggregate_fwd": "HAggregateCutile::forward",
++    f"{_MCORE}.fusions.fused_mhc_kernels._cutile_h_aggregate_bwd": "HAggregateCutile::backward",
++    f"{_MCORE}.fusions.fused_mhc_kernels._cutile_h_post_bda_fwd": "HPostBDACutile::forward",
++    f"{_MCORE}.fusions.fused_mhc_kernels._cutile_h_post_bda_bwd": "HPostBDACutile::backward",
++    f"{_MCORE}.fusions.fused_mhc_kernels._cutile_proj_rms_compute_h_fwd": "ProjRmsComputeHCutile::forward",
++    f"{_MCORE}.fusions.fused_mhc_kernels._cutile_fused_compute_h_proj_rms_bwd": "ProjRmsComputeHCutile::backward",
 +
 +    # mHC, fused hip kernels
-+    "fused_mhc.FusedSinkhorn.forward": "SinkhornHip::forward",
-+    "fused_mhc.FusedSinkhorn.backward": "SinkhornHip::backward",
-+    "fused_mhc.FusedHAggregate.forward": "HAggregateHip::forward",
-+    "fused_mhc.FusedHAggregate.backward": "HAggregateHip::backward",
-+    "fused_mhc.FusedHPostBDA.forward": "HPostBDAHip::forward",
-+    "fused_mhc.FusedHPostBDA.backward": "HPostBDAHip::backward",
-+    "fused_mhc.FusedProjRmsComputeH.forward": "ProjRmsComputeHHip::forward",
-+    "fused_mhc.FusedProjRmsComputeH.backward": "ProjRmsComputeHHip::backward",
++    f"{_FT}.FusedSinkhorn.forward": "SinkhornHip::forward",
++    f"{_FT}.FusedSinkhorn.backward": "SinkhornHip::backward",
++    f"{_FT}.FusedHAggregate.forward": "HAggregateHip::forward",
++    f"{_FT}.FusedHAggregate.backward": "HAggregateHip::backward",
++    f"{_FT}.FusedHPostBDA.forward": "HPostBDAHip::forward",
++    f"{_FT}.FusedHPostBDA.backward": "HPostBDAHip::backward",
++    f"{_FT}.FusedProjRmsComputeH.forward": "ProjRmsComputeHHip::forward",
++    f"{_FT}.FusedProjRmsComputeH.backward": "ProjRmsComputeHHip::backward",
 +
 +    # CSA / DSA, native and fused sparse attention
-+    f"{_CSA_UNFUSED}.unfused_compressed_sparse_attn": (
-+        "CompressedSparseAttention::unfused_compressed_sparse_attn::forward",
-+        "CompressedSparseAttention::unfused_compressed_sparse_attn::backward",
++    f"{_MCORE}.transformer.experimental_attention_variant.csa.unfused_compressed_sparse_attn": (
++        "CompressedSparseAttention::forward",
++        "CompressedSparseAttention::backward",
 +    ),
-+    f"{_CSA_FUSED}.CSASparseAttnFunc.forward": "CSASparseAttnFunc::forward",
-+    f"{_CSA_FUSED}.CSASparseAttnFunc.backward": "CSASparseAttnFunc::backward",
-+    f"{_CSA_FUSED}.FusedCSAIndexerSparseAttnFunc.forward": "FusedCSAIndexerSparseAttnFunc::forward",
-+    f"{_CSA_FUSED}.FusedCSAIndexerSparseAttnFunc.backward": "FusedCSAIndexerSparseAttnFunc::backward",
-+    f"{_DSA_CUDNN}.FusedSparseAttentionFunc.forward": "FusedSparseAttentionFunc::forward",
-+    f"{_DSA_CUDNN}.FusedSparseAttentionFunc.backward": "FusedSparseAttentionFunc::backward",
++    f"{_MCORE}.transformer.experimental_attention_variant.csa_utils.fused_sparse_attention.CSASparseAttnFunc.forward": "CSASparseAttnFunc::forward",
++    f"{_MCORE}.transformer.experimental_attention_variant.csa_utils.fused_sparse_attention.CSASparseAttnFunc.backward": "CSASparseAttnFunc::backward",
++    f"{_MCORE}.transformer.experimental_attention_variant.csa_utils.fused_sparse_attention.FusedCSAIndexerSparseAttnFunc.forward": "FusedCSAIndexerSparseAttnFunc::forward",
++    f"{_MCORE}.transformer.experimental_attention_variant.csa_utils.fused_sparse_attention.FusedCSAIndexerSparseAttnFunc.backward": "FusedCSAIndexerSparseAttnFunc::backward",
++    f"{_MCORE}.transformer.experimental_attention_variant.dsa_cudnn_kernels.FusedSparseAttentionFunc.forward": "FusedSparseAttentionFunc::forward",
++    f"{_MCORE}.transformer.experimental_attention_variant.dsa_cudnn_kernels.FusedSparseAttentionFunc.backward": "FusedSparseAttentionFunc::backward",
 +
-+    # Packed CSA and the FlashMLA/cuDNN kernel adapters (also called from non-packed CSA).
-+    f"{_CSA_PACKED}.CSASparseAttnFunc.forward": "CSASparseAttnFuncPacked::forward",
-+    f"{_CSA_PACKED}.CSASparseAttnFunc.backward": "CSASparseAttnFuncPacked::backward",
-+    f"{_CSA_PACKED}.FusedCSAIndexerSparseAttnFromTopkFunc.forward": "FusedCSAIndexerSparseAttnFromTopk::forward",
-+    f"{_CSA_PACKED}.FusedCSAIndexerSparseAttnFromTopkFunc.backward": "FusedCSAIndexerSparseAttnFromTopk::backward",
-+    f"{_CSA_FUSED}._csa_fwd_flash_mla": "CSASparseAttentionKernel::forward",
-+    f"{_CSA_FUSED}._csa_sparse_attention_backward": "CSASparseAttentionKernel::backward",
-+    f"{_CSA_FUSED}._indexer_topk_bshd": "CSAIndexerTopK::forward",
-+    f"{_CSA_PACKED}.indexer_topk": "CSAIndexerTopKPacked::forward",
-+    "cudnn.deepseek_sparse_attention.indexer_forward.api.indexer_forward_wrapper": "CSAIndexerKernel::forward",
-+    "cudnn.deepseek_sparse_attention.indexer_top_k.api.indexer_top_k_wrapper": "CSAIndexerTopKKernel::forward",
-+    "cudnn.deepseek_sparse_attention.indexer_top_k.api.compactify_wrapper": "CSACompactify::forward",
-+    f"{_CSA_UNFUSED}._pool_compressor_values": (
++    # Packed CSA and the FlashMLA kernel adapters (also called from non-packed CSA).
++    f"{_MCORE}.transformer.experimental_attention_variant.csa_utils.packed_sparse_attention.CSASparseAttnFunc.forward": "CSASparseAttnFuncPacked::forward",
++    f"{_MCORE}.transformer.experimental_attention_variant.csa_utils.packed_sparse_attention.CSASparseAttnFunc.backward": "CSASparseAttnFuncPacked::backward",
++    f"{_MCORE}.transformer.experimental_attention_variant.csa_utils.packed_sparse_attention.FusedCSAIndexerSparseAttnFromTopkFunc.forward": "FusedCSAIndexerSparseAttnFromTopk::forward",
++    f"{_MCORE}.transformer.experimental_attention_variant.csa_utils.packed_sparse_attention.FusedCSAIndexerSparseAttnFromTopkFunc.backward": "FusedCSAIndexerSparseAttnFromTopk::backward",
++    f"{_MCORE}.transformer.experimental_attention_variant.csa_utils.fused_sparse_attention._csa_fwd_flash_mla": "CSASparseAttentionKernel::forward",
++    f"{_MCORE}.transformer.experimental_attention_variant.csa_utils.fused_sparse_attention._csa_sparse_attention_backward": "CSASparseAttentionKernel::backward",
++    f"{_MCORE}.transformer.experimental_attention_variant.csa_utils.fused_sparse_attention._indexer_topk_bshd": "CSAIndexerTopK::forward",
++    f"{_MCORE}.transformer.experimental_attention_variant.csa_utils.packed_sparse_attention.indexer_topk": "CSAIndexerTopKPacked::forward",
++    f"{_MCORE}.transformer.experimental_attention_variant.csa._pool_compressor_values": (
 +        "CSACompressorPool::forward",
 +        "CSACompressorPool::backward",
 +    ),
-+    f"{_CSA_UNFUSED}.Compressor._overlap_transform_thd": (
++    f"{_MCORE}.transformer.experimental_attention_variant.csa.Compressor._overlap_transform_thd": (
 +        "CSACompressorOverlap::forward",
 +        "CSACompressorOverlap::backward",
 +    ),
 +
 +    # DeepSeek-V4 grouped BMM, query RMSNorm, RoPE, and Hadamard.
-+    f"{_DSV4_ATTN}._GroupedOutputProjection.forward": "GroupedOutputProjectionBMM::forward",
-+    f"{_DSV4_ATTN}._GroupedOutputProjection.backward": "GroupedOutputProjectionBMM::backward",
-+    f"{_DSV4_ATTN}._q_rms_norm": ("QueryRMSNorm::forward", "QueryRMSNorm::backward"),
-+    f"{_CSA_OUT_ROPE}.mla_rope_apply_raw_": "CSAOutputRoPE::forward",
-+    f"{_CSA_OUT_ROPE}.mla_rope_unapply_raw": "CSAOutputRoPE::backward",
-+    f"{_MLA_ROPE}._FusedMLARoPEInplace.forward": "FusedMLARoPEInplace::forward",
-+    f"{_MLA_ROPE}._FusedMLARoPEInplace.backward": "FusedMLARoPEInplace::backward",
-+    f"{_MLA_ROPE}._FusedMLARoPEKVSplit.forward": "FusedMLARoPEKVSplit::forward",
-+    f"{_MLA_ROPE}._FusedMLARoPEKVSplit.backward": "FusedMLARoPEKVSplit::backward",
++    f"{_MCORE}.transformer.experimental_attention_variant.deepseek_v4_hybrid_attention._GroupedOutputProjection.forward": "GroupedOutputProjectionBMM::forward",
++    f"{_MCORE}.transformer.experimental_attention_variant.deepseek_v4_hybrid_attention._GroupedOutputProjection.backward": "GroupedOutputProjectionBMM::backward",
++    (
++        f"{_MCORE}.transformer.experimental_attention_variant.deepseek_v4_hybrid_attention"
++        "._q_rms_norm"
++    ): ("QueryRMSNorm::forward", "QueryRMSNorm::backward"),
++    f"{_MCORE}.ops.attention.csa.output_rope.mla_rope_apply_raw_": "CSAOutputRoPE::forward",
++    f"{_MCORE}.ops.attention.csa.output_rope.mla_rope_unapply_raw": "CSAOutputRoPE::backward",
++    f"{_MCORE}.fusions.fused_mla_yarn_rope_apply._FusedMLARoPEInplace.forward": "FusedMLARoPEInplace::forward",
++    f"{_MCORE}.fusions.fused_mla_yarn_rope_apply._FusedMLARoPEInplace.backward": "FusedMLARoPEInplace::backward",
++    f"{_MCORE}.fusions.fused_mla_yarn_rope_apply._FusedMLARoPEKVSplit.forward": "FusedMLARoPEKVSplit::forward",
++    f"{_MCORE}.fusions.fused_mla_yarn_rope_apply._FusedMLARoPEKVSplit.backward": "FusedMLARoPEKVSplit::backward",
 +    "fast_hadamard_transform.fast_hadamard_transform_interface.HadamardTransformFn.forward": "HadamardTransform::forward",
 +    "fast_hadamard_transform.fast_hadamard_transform_interface.HadamardTransformFn.backward": "HadamardTransform::backward",
 +
 +    # KDA, FLA kernels and gated norm
-+    f"{_KDA_FLA}.ChunkKDAFunction.forward": "ChunkKDA::forward",
-+    f"{_KDA_FLA}.ChunkKDAFunction.backward": "ChunkKDA::backward",
-+    f"{_NORM_FLA}.LayerNormGatedFunction.forward": "LayerNormGated::forward",
-+    f"{_NORM_FLA}.LayerNormGatedFunction.backward": "LayerNormGated::backward",
++    f"{_FLA}.ops.kda.chunk.ChunkKDAFunction.forward": "ChunkKDA::forward",
++    f"{_FLA}.ops.kda.chunk.ChunkKDAFunction.backward": "ChunkKDA::backward",
++    f"{_FLA}.modules.fused_norm_gate.LayerNormGatedFunction.forward": "LayerNormGated::forward",
++    f"{_FLA}.modules.fused_norm_gate.LayerNormGatedFunction.backward": "LayerNormGated::backward",
 +
 +    # KDA, FlashTrain kernels with and without context parallelism
-+    f"{_KDA_FT}._KdaFunction.forward": "FlashTrainChunkKDA::forward",
-+    f"{_KDA_FT}._KdaFunction.backward": "FlashTrainChunkKDA::backward",
-+    f"{_KDA_FT}._KdaCpFunction.forward": "FlashTrainChunkKDACp::forward",
-+    f"{_KDA_FT}._KdaCpFunction.backward": "FlashTrainChunkKDACp::backward",
++    f"{_FT}.kda._KdaFunction.forward": "FlashTrainChunkKDA::forward",
++    f"{_FT}.kda._KdaFunction.backward": "FlashTrainChunkKDA::backward",
++    f"{_FT}.kda._KdaCpFunction.forward": "FlashTrainChunkKDACp::forward",
++    f"{_FT}.kda._KdaCpFunction.backward": "FlashTrainChunkKDACp::backward",
 +
 +    # GDN, native and fused pre-gated delta rule, and FLA chunk rule
-+    f"{_GDN_UNFUSED}.GatedDeltaNet.pre_gated_delta_rule": (
++    f"{_MCORE}.ssm.gated_delta_net.gdn.GatedDeltaNet.pre_gated_delta_rule": (
 +        "PreGatedDeltaRuleNative::forward",
 +        "PreGatedDeltaRuleNative::backward",
 +    ),
-+    f"{_GDN_FUSED}.FusedPreGatedDeltaRuleFunction.forward": "FusedPreGatedDeltaRule::forward",
-+    f"{_GDN_FUSED}.FusedPreGatedDeltaRuleFunction.backward": "FusedPreGatedDeltaRule::backward",
-+    f"{_GDN_FLA}.ChunkGatedDeltaRuleFunction.forward": "ChunkGatedDeltaRule::forward",
-+    f"{_GDN_FLA}.ChunkGatedDeltaRuleFunction.backward": "ChunkGatedDeltaRule::backward",
++    f"{_MCORE}.fusions.fused_pre_gated_delta_rule.FusedPreGatedDeltaRuleFunction.forward": "FusedPreGatedDeltaRule::forward",
++    f"{_MCORE}.fusions.fused_pre_gated_delta_rule.FusedPreGatedDeltaRuleFunction.backward": "FusedPreGatedDeltaRule::backward",
++    f"{_FLA}.ops.gated_delta_rule.chunk.ChunkGatedDeltaRuleFunction.forward": "ChunkGatedDeltaRule::forward",
++    f"{_FLA}.ops.gated_delta_rule.chunk.ChunkGatedDeltaRuleFunction.backward": "ChunkGatedDeltaRule::backward",
 +
 +    # MoE token dispatch / combine (DeepEP v1, DeepEP v2, and HybridEP).
-+    f"{_MOE_A2A}.FusedDispatch.forward": "DeepEPDispatch::forward",
-+    f"{_MOE_A2A}.FusedDispatch.backward": "DeepEPDispatch::backward",
-+    f"{_MOE_A2A}.FusedCombine.forward": "DeepEPCombine::forward",
-+    f"{_MOE_A2A}.FusedCombine.backward": "DeepEPCombine::backward",
-+    f"{_MOE_A2A}.DeepepV2Dispatch.forward": "DeepEPV2Dispatch::forward",
-+    f"{_MOE_A2A}.DeepepV2Dispatch.backward": "DeepEPV2Dispatch::backward",
-+    f"{_MOE_A2A}.DeepepV2Combine.forward": "DeepEPV2Combine::forward",
-+    f"{_MOE_A2A}.DeepepV2Combine.backward": "DeepEPV2Combine::backward",
-+    f"{_MOE_A2A}.HybridEPDispatch.forward": "HybridEPDispatch::forward",
-+    f"{_MOE_A2A}.HybridEPDispatch.backward": "HybridEPDispatch::backward",
-+    f"{_MOE_A2A}.HybridEPCombine.forward": "HybridEPCombine::forward",
-+    f"{_MOE_A2A}.HybridEPCombine.backward": "HybridEPCombine::backward",
-+    f"{_MOE_UTILS}.RouterGatingLinearFunction.forward": "RouterGatingLinear::forward",
-+    f"{_MOE_UTILS}.RouterGatingLinearFunction.backward": "RouterGatingLinear::backward",
-+    f"{_MOE_UTILS}.topk_routing_with_score_function": (
++    f"{_MCORE}.transformer.moe.fused_a2a.FusedDispatch.forward": "DeepEPDispatch::forward",
++    f"{_MCORE}.transformer.moe.fused_a2a.FusedDispatch.backward": "DeepEPDispatch::backward",
++    f"{_MCORE}.transformer.moe.fused_a2a.FusedCombine.forward": "DeepEPCombine::forward",
++    f"{_MCORE}.transformer.moe.fused_a2a.FusedCombine.backward": "DeepEPCombine::backward",
++    f"{_MCORE}.transformer.moe.fused_a2a.DeepepV2Dispatch.forward": "DeepEPV2Dispatch::forward",
++    f"{_MCORE}.transformer.moe.fused_a2a.DeepepV2Dispatch.backward": "DeepEPV2Dispatch::backward",
++    f"{_MCORE}.transformer.moe.fused_a2a.DeepepV2Combine.forward": "DeepEPV2Combine::forward",
++    f"{_MCORE}.transformer.moe.fused_a2a.DeepepV2Combine.backward": "DeepEPV2Combine::backward",
++    f"{_MCORE}.transformer.moe.fused_a2a.HybridEPDispatch.forward": "HybridEPDispatch::forward",
++    f"{_MCORE}.transformer.moe.fused_a2a.HybridEPDispatch.backward": "HybridEPDispatch::backward",
++    f"{_MCORE}.transformer.moe.fused_a2a.HybridEPCombine.forward": "HybridEPCombine::forward",
++    f"{_MCORE}.transformer.moe.fused_a2a.HybridEPCombine.backward": "HybridEPCombine::backward",
++    f"{_MCORE}.transformer.moe.moe_utils.RouterGatingLinearFunction.forward": "RouterGatingLinear::forward",
++    f"{_MCORE}.transformer.moe.moe_utils.RouterGatingLinearFunction.backward": "RouterGatingLinear::backward",
++    f"{_MCORE}.transformer.moe.moe_utils.topk_routing_with_score_function": (
 +        "MoERoutingTopK::forward",
 +        "MoERoutingTopK::backward",
 +    ),
-+    f"{_MOE_EXPERTS}.TEGroupedMLP._unfused_forward": (
-+        "MoEGroupedMLPUnfused::forward",
-+        "MoEGroupedMLPUnfused::backward",
-+    ),
++    f"{_MCORE}.fusions.fused_swiglu_triton.TritonSwiGLUFunction.forward": "TritonSwiGLU::forward",
++    f"{_MCORE}.fusions.fused_swiglu_triton.TritonSwiGLUFunction.backward": "TritonSwiGLU::backward",
++    f"{_MCORE}.fusions.fused_swiglu_triton.TritonWeightedSwiGLUFunction.forward": "TritonWeightedSwiGLU::forward",
++    f"{_MCORE}.fusions.fused_swiglu_triton.TritonWeightedSwiGLUFunction.backward": "TritonWeightedSwiGLU::backward",
 +    f"{_MCORE}.fusions.fused_indices_converter.IndicesToMultihot.forward": "IndicesToMultihot::forward",
 +    f"{_MCORE}.fusions.fused_indices_converter.IndicesToMultihot.backward": "IndicesToMultihot::backward",
 +
 +    # Tensor-parallel GEMM and embedding gradient accumulation.
-+    f"{_TP_LAYERS}.LinearWithGradAccumulationAndAsyncCommunication.forward": "TPLinear::forward",
-+    f"{_TP_LAYERS}.LinearWithGradAccumulationAndAsyncCommunication.backward": "TPLinear::backward",
-+    f"{_TP_LAYERS}.LinearWithFrozenWeight.forward": "TPFrozenLinear::forward",
-+    f"{_TP_LAYERS}.LinearWithFrozenWeight.backward": "TPFrozenLinear::backward",
-+    f"{_TP_LAYERS}.EmbeddingWithGradAccumulationFusion.forward": "TPEmbedding::forward",
-+    f"{_TP_LAYERS}.EmbeddingWithGradAccumulationFusion.backward": "TPEmbedding::backward",
++    f"{_MCORE}.tensor_parallel.layers.LinearWithGradAccumulationAndAsyncCommunication.forward": "TPLinear::forward",
++    f"{_MCORE}.tensor_parallel.layers.LinearWithGradAccumulationAndAsyncCommunication.backward": "TPLinear::backward",
++    f"{_MCORE}.tensor_parallel.layers.LinearWithFrozenWeight.forward": "TPFrozenLinear::forward",
++    f"{_MCORE}.tensor_parallel.layers.LinearWithFrozenWeight.backward": "TPFrozenLinear::backward",
++    f"{_MCORE}.tensor_parallel.layers.EmbeddingWithGradAccumulationFusion.forward": "TPEmbedding::forward",
++    f"{_MCORE}.tensor_parallel.layers.EmbeddingWithGradAccumulationFusion.backward": "TPEmbedding::backward",
 +
 +    # Pipeline P2P, gradient synchronization, optimizer and loss bookkeeping.
 +    f"{_MCORE}.pipeline_parallel.p2p_communication._batched_p2p_ops": "PipelineP2P::batched_send_recv",
 +    f"{_MCORE}.pipeline_parallel.p2p_communication._p2p_ops": "PipelineP2P::send_recv",
-+    f"{_FINALIZE_GRADS}._allreduce_embedding_grad": "GradSync::embedding_allreduce",
-+    f"{_FINALIZE_GRADS}._update_router_expert_bias": "GradSync::update_router_expert_bias",
-+    f"{_GRAD_BUFFER}._ParamAndGradBucketGroup.start_grad_sync": "GradSync::start",
-+    f"{_GRAD_BUFFER}._ParamAndGradBucketGroup.start_param_sync": "ParamSync::start",
-+    f"{_GRAD_BUFFER}._ParamAndGradBucketGroup.check_grads": "GradSync::check_grads",
-+    f"{_GRAD_BUFFER}._ParamAndGradBuffer.scale_gradients": "GradSync::scale_gradients",
++    f"{_MCORE}.distributed.finalize_model_grads._allreduce_embedding_grad": "GradSync::embedding_allreduce",
++    f"{_MCORE}.distributed.finalize_model_grads._update_router_expert_bias": "GradSync::update_router_expert_bias",
++    f"{_MCORE}.distributed.param_and_grad_buffer._ParamAndGradBucketGroup.start_grad_sync": "GradSync::start",
++    f"{_MCORE}.distributed.param_and_grad_buffer._ParamAndGradBucketGroup.start_param_sync": "ParamSync::start",
++    f"{_MCORE}.distributed.param_and_grad_buffer._ParamAndGradBucketGroup.check_grads": "GradSync::check_grads",
++    f"{_MCORE}.distributed.param_and_grad_buffer._ParamAndGradBuffer.scale_gradients": "GradSync::scale_gradients",
 +    f"{_MCORE}.optimizer.clip_grads.get_grad_norm_fp32": "Optimizer::grad_norm",
 +    f"{_MCORE}.optimizer.clip_grads.clip_grad_by_total_norm_fp32": "Optimizer::clip_grad",
 +    f"{_MCORE}.optimizer.distrib_optimizer.DistributedOptimizer._copy_main_params_to_model_params": "Optimizer::copy_main_params",
 +    f"{_MCORE}.transformer.multi_token_prediction._compute_mtp_acceptance_counts": "MTP::acceptance_count",
 +
 +    # TE module-level linear, operation fuser, normalization, activation and cross-entropy.
-+    f"{_TE}.module.linear._Linear.forward": "TE::linear::forward",
-+    f"{_TE}.module.linear._Linear.backward": "TE::linear::backward",
-+    f"{_TE}.module.grouped_linear._GroupedLinear.forward": "TE::grouped_linear::forward",
-+    f"{_TE}.module.grouped_linear._GroupedLinear.backward": "TE::grouped_linear::backward",
-+    f"{_TE_OPS}.fuser._OperationFuserAutogradFunction.forward": "TE::operation_fuser::forward",
-+    f"{_TE_OPS}.fuser._OperationFuserAutogradFunction.backward": "TE::operation_fuser::backward",
-+    f"{_TE_BASIC}.basic_linear.BasicLinear.op_forward": "TE::basic_linear::forward",
-+    f"{_TE_BASIC}.basic_linear.BasicLinear.op_backward": "TE::basic_linear::backward",
-+    f"{_TE_BASIC}.grouped_linear.GroupedLinear.fuser_forward": "TE::basic_grouped_linear::forward",
-+    f"{_TE_BASIC}.grouped_linear.GroupedLinear.fuser_backward": "TE::basic_grouped_linear::backward",
-+    f"{_TE_BASIC}.rmsnorm.RMSNorm.op_forward": "TE::rmsnorm::forward",
-+    f"{_TE_BASIC}.rmsnorm.RMSNorm.op_backward": "TE::rmsnorm::backward",
-+    f"{_TE_BASIC}.layer_norm.LayerNorm.op_forward": "TE::layernorm::forward",
-+    f"{_TE_BASIC}.layer_norm.LayerNorm.op_backward": "TE::layernorm::backward",
-+    f"{_TE_BASIC}.l2normalization.L2Normalization.op_forward": "TE::l2norm::forward",
-+    f"{_TE_BASIC}.l2normalization.L2Normalization.op_backward": "TE::l2norm::backward",
-+    f"{_TE_BASIC}.activation._ActivationOperation.op_forward": "TE::activation::forward",
-+    f"{_TE_BASIC}.activation._ActivationOperation.op_backward": "TE::activation::backward",
-+    f"{_TE_BASIC}.swiglu.SwiGLU.op_forward": "TE::swiglu::forward",
-+    f"{_TE_BASIC}.swiglu.SwiGLU.op_backward": "TE::swiglu::backward",
-+    f"{_TE_BASIC}.swiglu.ClampedSwiGLU.op_forward": "TE::clamped_swiglu::forward",
-+    f"{_TE_BASIC}.swiglu.ClampedSwiGLU.op_backward": "TE::clamped_swiglu::backward",
-+    f"{_TE_BASIC}.swiglu.ScaledSwiGLU.fuser_forward": "TE::scaled_swiglu::forward",
-+    f"{_TE_BASIC}.swiglu.ScaledSwiGLU.fuser_backward": "TE::scaled_swiglu::backward",
-+    f"{_TE}.cross_entropy.CrossEntropyFunction.forward": "TE::cross_entropy::forward",
-+    f"{_TE}.cross_entropy.CrossEntropyFunction.backward": "TE::cross_entropy::backward",
++    f"{_TE}.pytorch.module.linear._Linear.forward": "TE::linear::forward",
++    f"{_TE}.pytorch.module.linear._Linear.backward": "TE::linear::backward",
++    f"{_TE}.pytorch.module.grouped_linear._GroupedLinear.forward": "TE::grouped_linear::forward",
++    f"{_TE}.pytorch.module.grouped_linear._GroupedLinear.backward": "TE::grouped_linear::backward",
++    f"{_TE}.pytorch.ops.fuser._OperationFuserAutogradFunction.forward": "TE::operation_fuser::forward",
++    f"{_TE}.pytorch.ops.fuser._OperationFuserAutogradFunction.backward": "TE::operation_fuser::backward",
++    f"{_TE}.pytorch.ops.basic.basic_linear.BasicLinear.op_forward": "TE::basic_linear::forward",
++    f"{_TE}.pytorch.ops.basic.basic_linear.BasicLinear.op_backward": "TE::basic_linear::backward",
++    f"{_TE}.pytorch.ops.basic.grouped_linear.GroupedLinear.fuser_forward": "TE::basic_grouped_linear::forward",
++    f"{_TE}.pytorch.ops.basic.grouped_linear.GroupedLinear.fuser_backward": "TE::basic_grouped_linear::backward",
++    f"{_TE}.pytorch.ops.basic.rmsnorm.RMSNorm.op_forward": "TE::rmsnorm::forward",
++    f"{_TE}.pytorch.ops.basic.rmsnorm.RMSNorm.op_backward": "TE::rmsnorm::backward",
++    f"{_TE}.pytorch.ops.basic.layer_norm.LayerNorm.op_forward": "TE::layernorm::forward",
++    f"{_TE}.pytorch.ops.basic.layer_norm.LayerNorm.op_backward": "TE::layernorm::backward",
++    f"{_TE}.pytorch.ops.basic.l2normalization.L2Normalization.op_forward": "TE::l2norm::forward",
++    f"{_TE}.pytorch.ops.basic.l2normalization.L2Normalization.op_backward": "TE::l2norm::backward",
++    f"{_TE}.pytorch.ops.basic.activation._ActivationOperation.op_forward": "TE::activation::forward",
++    f"{_TE}.pytorch.ops.basic.activation._ActivationOperation.op_backward": "TE::activation::backward",
++    f"{_TE}.pytorch.ops.basic.swiglu.SwiGLU.op_forward": "TE::swiglu::forward",
++    f"{_TE}.pytorch.ops.basic.swiglu.SwiGLU.op_backward": "TE::swiglu::backward",
++    f"{_TE}.pytorch.ops.basic.swiglu.ClampedSwiGLU.op_forward": "TE::clamped_swiglu::forward",
++    f"{_TE}.pytorch.ops.basic.swiglu.ClampedSwiGLU.op_backward": "TE::clamped_swiglu::backward",
++    f"{_TE}.pytorch.ops.basic.swiglu.ScaledSwiGLU.fuser_forward": "TE::scaled_swiglu::forward",
++    f"{_TE}.pytorch.ops.basic.swiglu.ScaledSwiGLU.fuser_backward": "TE::scaled_swiglu::backward",
++    f"{_TE}.pytorch.cross_entropy.CrossEntropyFunction.forward": "TE::cross_entropy::forward",
++    f"{_TE}.pytorch.cross_entropy.CrossEntropyFunction.backward": "TE::cross_entropy::backward",
 +
 +    # TE fused routing and permutation.
-+    f"{_TE}.router.FusedTopkScoreFunction.forward": "TE::fused_topk_score::forward",
-+    f"{_TE}.router.FusedTopkScoreFunction.backward": "TE::fused_topk_score::backward",
-+    f"{_TE}.router.FusedComputeScoresForMoEAuxLoss.forward": "TE::moe_aux_scores::forward",
-+    f"{_TE}.router.FusedComputeScoresForMoEAuxLoss.backward": "TE::moe_aux_scores::backward",
-+    f"{_TE}.router.FusedAuxLoss.forward": "TE::moe_aux_loss::forward",
-+    f"{_TE}.router.FusedAuxLoss.backward": "TE::moe_aux_loss::backward",
++    f"{_TE}.pytorch.router.FusedTopkScoreFunction.forward": "TE::fused_topk_score::forward",
++    f"{_TE}.pytorch.router.FusedTopkScoreFunction.backward": "TE::fused_topk_score::backward",
++    f"{_TE}.pytorch.router.FusedComputeScoresForMoEAuxLoss.forward": "TE::moe_aux_scores::forward",
++    f"{_TE}.pytorch.router.FusedComputeScoresForMoEAuxLoss.backward": "TE::moe_aux_scores::backward",
++    f"{_TE}.pytorch.router.FusedAuxLoss.forward": "TE::moe_aux_loss::forward",
++    f"{_TE}.pytorch.router.FusedAuxLoss.backward": "TE::moe_aux_loss::backward",
 +    # TE 2.15 moved MoE permutation from autograd.Function to custom ops.
 +    **(
 +        {
-+            f"{_TE}.permutation.moe_permute_index_map_forward": "TE::moe_permute_index::forward",
-+            f"{_TE}.permutation.moe_permute_index_map_backward": "TE::moe_permute_index::backward",
-+            f"{_TE}.permutation.moe_unpermute_index_map_forward": "TE::moe_unpermute_index::forward",
-+            f"{_TE}.permutation.moe_unpermute_index_map_backward": "TE::moe_unpermute_index::backward",
-+            f"{_TE}.permutation.moe_permute_mask_map_forward": "TE::moe_permute_mask::forward",
-+            f"{_TE}.permutation.moe_permute_mask_map_backward": "TE::moe_permute_mask::backward",
-+            f"{_TE}.permutation.moe_unpermute_mask_map_forward": "TE::moe_unpermute_mask::forward",
-+            f"{_TE}.permutation.moe_unpermute_mask_map_backward_with_probs": "TE::moe_unpermute_mask::backward",
-+            f"{_TE}.permutation.moe_unpermute_mask_map_backward_no_probs": "TE::moe_unpermute_mask::backward",
-+            f"{_TE}.permutation.moe_chunk_sort_forward": "TE::moe_chunk_sort::forward",
-+            f"{_TE}.permutation.moe_chunk_sort_backward": "TE::moe_chunk_sort::backward",
++            f"{_TE}.pytorch.permutation.moe_permute_index_map_forward": "TE::moe_permute_index::forward",
++            f"{_TE}.pytorch.permutation.moe_permute_index_map_backward": "TE::moe_permute_index::backward",
++            f"{_TE}.pytorch.permutation.moe_unpermute_index_map_forward": "TE::moe_unpermute_index::forward",
++            f"{_TE}.pytorch.permutation.moe_unpermute_index_map_backward": "TE::moe_unpermute_index::backward",
++            f"{_TE}.pytorch.permutation.moe_permute_mask_map_forward": "TE::moe_permute_mask::forward",
++            f"{_TE}.pytorch.permutation.moe_permute_mask_map_backward": "TE::moe_permute_mask::backward",
++            f"{_TE}.pytorch.permutation.moe_unpermute_mask_map_forward": "TE::moe_unpermute_mask::forward",
++            f"{_TE}.pytorch.permutation.moe_unpermute_mask_map_backward_with_probs": "TE::moe_unpermute_mask::backward",
++            f"{_TE}.pytorch.permutation.moe_unpermute_mask_map_backward_no_probs": "TE::moe_unpermute_mask::backward",
++            f"{_TE}.pytorch.permutation.moe_chunk_sort_forward": "TE::moe_chunk_sort::forward",
++            f"{_TE}.pytorch.permutation.moe_chunk_sort_backward": "TE::moe_chunk_sort::backward",
 +        }
 +        if is_te_min_version("2.15.0")
 +        else {
-+            f"{_TE}.permutation._moe_permute_index_map.forward": "TE::moe_permute_index::forward",
-+            f"{_TE}.permutation._moe_permute_index_map.backward": "TE::moe_permute_index::backward",
-+            f"{_TE}.permutation._moe_unpermute_index_map.forward": "TE::moe_unpermute_index::forward",
-+            f"{_TE}.permutation._moe_unpermute_index_map.backward": "TE::moe_unpermute_index::backward",
-+            f"{_TE}.permutation._moe_permute_mask_map.forward": "TE::moe_permute_mask::forward",
-+            f"{_TE}.permutation._moe_permute_mask_map.backward": "TE::moe_permute_mask::backward",
-+            f"{_TE}.permutation._moe_unpermute_mask_map.forward": "TE::moe_unpermute_mask::forward",
-+            f"{_TE}.permutation._moe_unpermute_mask_map.backward": "TE::moe_unpermute_mask::backward",
-+            f"{_TE}.permutation._moe_chunk_sort.forward": "TE::moe_chunk_sort::forward",
-+            f"{_TE}.permutation._moe_chunk_sort.backward": "TE::moe_chunk_sort::backward",
++            f"{_TE}.pytorch.permutation._moe_permute_index_map.forward": "TE::moe_permute_index::forward",
++            f"{_TE}.pytorch.permutation._moe_permute_index_map.backward": "TE::moe_permute_index::backward",
++            f"{_TE}.pytorch.permutation._moe_unpermute_index_map.forward": "TE::moe_unpermute_index::forward",
++            f"{_TE}.pytorch.permutation._moe_unpermute_index_map.backward": "TE::moe_unpermute_index::backward",
++            f"{_TE}.pytorch.permutation._moe_permute_mask_map.forward": "TE::moe_permute_mask::forward",
++            f"{_TE}.pytorch.permutation._moe_permute_mask_map.backward": "TE::moe_permute_mask::backward",
++            f"{_TE}.pytorch.permutation._moe_unpermute_mask_map.forward": "TE::moe_unpermute_mask::forward",
++            f"{_TE}.pytorch.permutation._moe_unpermute_mask_map.backward": "TE::moe_unpermute_mask::backward",
++            f"{_TE}.pytorch.permutation._moe_chunk_sort.forward": "TE::moe_chunk_sort::forward",
++            f"{_TE}.pytorch.permutation._moe_chunk_sort.backward": "TE::moe_chunk_sort::backward",
 +        }
 +    ),
 +
 +    # TE operation fusion implementations (forward/backward may use different fused classes).
-+    f"{_TE_FUSED}.forward_linear_bias_activation.ForwardLinearBiasActivation.fuser_forward": "TE::linear_bias_activation::forward",
-+    f"{_TE_FUSED}.backward_activation_bias.BackwardActivationBias.fuser_backward": "TE::activation_bias::backward",
-+    f"{_TE_FUSED}.forward_linear_bias_add.ForwardLinearBiasAdd.fuser_forward": "TE::linear_bias_add::forward",
-+    f"{_TE_FUSED}.backward_linear_add.BackwardLinearAdd.fuser_backward": "TE::linear_add::backward",
-+    f"{_TE_FUSED}.forward_linear_scale_add.ForwardLinearScaleAdd.fuser_forward": "TE::linear_scale_add::forward",
-+    f"{_TE_FUSED}.backward_linear_scale.BackwardLinearScale.fuser_backward": "TE::linear_scale::backward",
-+    f"{_TE_FUSED}.backward_add_rmsnorm.BackwardAddRMSNorm.fuser_backward": "TE::add_rmsnorm::backward",
-+    f"{_TE_FUSED}.userbuffers_forward_linear.UserbuffersForwardLinear.fuser_forward": "TE::userbuffers_linear::forward",
-+    f"{_TE_FUSED}.userbuffers_backward_linear.UserbuffersBackwardLinear.fuser_backward": "TE::userbuffers_linear::backward",
-+    f"{_TE}.optimizers.fused_adam.FusedAdam.step": "TE::fused_adam",
++    f"{_TE}.pytorch.ops.fused.forward_linear_bias_activation.ForwardLinearBiasActivation.fuser_forward": "TE::linear_bias_activation::forward",
++    f"{_TE}.pytorch.ops.fused.backward_activation_bias.BackwardActivationBias.fuser_backward": "TE::activation_bias::backward",
++    f"{_TE}.pytorch.ops.fused.forward_linear_bias_add.ForwardLinearBiasAdd.fuser_forward": "TE::linear_bias_add::forward",
++    f"{_TE}.pytorch.ops.fused.backward_linear_add.BackwardLinearAdd.fuser_backward": "TE::linear_add::backward",
++    f"{_TE}.pytorch.ops.fused.forward_linear_scale_add.ForwardLinearScaleAdd.fuser_forward": "TE::linear_scale_add::forward",
++    f"{_TE}.pytorch.ops.fused.backward_linear_scale.BackwardLinearScale.fuser_backward": "TE::linear_scale::backward",
++    f"{_TE}.pytorch.ops.fused.backward_add_rmsnorm.BackwardAddRMSNorm.fuser_backward": "TE::add_rmsnorm::backward",
++    f"{_TE}.pytorch.ops.fused.userbuffers_forward_linear.UserbuffersForwardLinear.fuser_forward": "TE::userbuffers_linear::forward",
++    f"{_TE}.pytorch.ops.fused.userbuffers_backward_linear.UserbuffersBackwardLinear.fuser_backward": "TE::userbuffers_linear::backward",
++    f"{_TE}.pytorch.optimizers.fused_adam.FusedAdam.step": "TE::fused_adam",
 +
 +    # Transformer Engine GEMMs and FP8 casts, each labelled by autograd phase.
-+    f"{_TE_GEMM}.general_gemm": "TE::gemm::{phase}",
-+    f"{_TE_GEMM}.general_grouped_gemm": "TE::grouped_gemm::{phase}",
-+    f"{_TE_TORCH}.quantize": "TE::quantize::{phase}",
-+    f"{_TE_TORCH}.split_quantize": "TE::split_quantize::{phase}",
++    f"{_TE}.pytorch.cpp_extensions.gemm.general_gemm": "TE::gemm::{phase}",
++    f"{_TE}.pytorch.cpp_extensions.gemm.general_grouped_gemm": "TE::grouped_gemm::{phase}",
++    f"{_TE}_torch.quantize": "TE::quantize::{phase}",
++    f"{_TE}_torch.split_quantize": "TE::split_quantize::{phase}",
 +}
++
++
++# ---------------------------------------------------------------------------
++# Phase tracking & runtime range wrappers
++# ---------------------------------------------------------------------------
 +
 +_phase_state = threading.local()
 +
@@ -381,9 +363,6 @@ index 0000000000000000000000000000000000000000..a872b7f639db35464e81d5089105374c
 +    return lambda *args, **kwargs: f"{base}::{_phase()}"
 +
 +
-+_installed = False
-+
-+
 +def _grad_nodes(values: object) -> list[torch.autograd.graph.Node]:
 +    """Find the autograd nodes behind tensors in nested inputs or outputs."""
 +    return [
@@ -398,13 +377,10 @@ index 0000000000000000000000000000000000000000..a872b7f639db35464e81d5089105374c
 +    active = threading.local()
 +
 +    def pre_hook(grad_outputs):
-+        scope = None
-+        if _profiler._is_profiler_enabled:
-+            scope = torch.profiler.record_function(name)
++        scope = torch.profiler.record_function(name) if _profiler._is_profiler_enabled else None
++        if scope is not None:
 +            scope.__enter__()
-+        if not hasattr(active, "scopes"):
-+            active.scopes = []
-+        active.scopes.append(scope)
++        vars(active).setdefault("scopes", []).append(scope)
 +
 +    def post_hook(grad_inputs, grad_outputs):
 +        scope = active.scopes.pop()
@@ -464,28 +440,25 @@ index 0000000000000000000000000000000000000000..a872b7f639db35464e81d5089105374c
 +    return decorate
 +
 +
-+def _split(path: str) -> tuple[object, str]:
-+    """Return ``(owner, attribute)`` for a dotted path such as ``pkg.mod.Class.fn``."""
-+    parts = path.split(".")
-+    for i in range(len(parts) - 1, 0, -1):
-+        try:
-+            owner = importlib.import_module(".".join(parts[:i]))
-+        except ImportError:
-+            continue
-+        for name in parts[i:-1]:
-+            owner = getattr(owner, name)
-+        return owner, parts[-1]
-+    raise ImportError(path)
++# ---------------------------------------------------------------------------
++# MoE GPU trace post-processing
++# ---------------------------------------------------------------------------
++
++_MOE_FORWARD = ("MoE::custom_forward", "MoE::megakernel_forward")
++_MOE_BACKWARD = ("MoE::custom_backward", "MoE::megakernel_backward")
++_MOE_LABELS = _MOE_FORWARD + _MOE_BACKWARD
++_MAX_SEQUENCE_NUMBER = 2147483647
 +
 +
-+def _rebind_aliases(attr: str, original, annotated) -> None:
-+    """Rebind ``attr`` in modules that did ``from x import attr`` before the patch."""
-+    for module in list(sys.modules.values()):
-+        try:
-+            if vars(module).get(attr) is original:
-+                setattr(module, attr, annotated)
-+        except TypeError:  # sys.modules may hold None or objects without __dict__
-+            continue
++class _CpuSpan(NamedTuple):
++    """CPU user annotation (``sequence=None``) or sequenced autograd ``cpu_op``."""
++
++    start: float
++    end: float
++    external_id: int
++    name: str
++    sequence: int | None = None
++    fwd_thread: int = 0
 +
 +
 +def _trace_items(stream):
@@ -498,32 +471,155 @@ index 0000000000000000000000000000000000000000..a872b7f639db35464e81d5089105374c
 +        raise ValueError("Missing traceEvents array")
 +
 +    for line in stream:
-+        if not line.strip():
++        stripped = line.strip()
++        if not stripped:
 +            continue
-+        if line.lstrip().startswith("]"):
++        if stripped.startswith("]"):
 +            yield "end", line
 +            yield "text", stream.read()
 +            return
-+        if line.strip() == "{":
++        if stripped == "{":
 +            block = [line]
 +            for line in stream:
 +                block.append(line)
 +                if line.startswith("  }"):
 +                    break
-+            line = "".join(block)
-+        if not line.strip().startswith("{"):
++            stripped = "".join(block).strip()
++        if not stripped.startswith("{"):
 +            raise ValueError("Unexpected Kineto trace event")
-+        yield "event", line.strip().removesuffix(",")
++        yield "event", stripped.removesuffix(",")
 +    raise ValueError("Incomplete traceEvents array")
 +
 +
-+_MOE_FORWARD = ("MoE::custom_forward", "MoE::megakernel_forward")
-+_MOE_BACKWARD = ("MoE::custom_backward", "MoE::megakernel_backward")
-+_MOE_LABELS = _MOE_FORWARD + _MOE_BACKWARD
++def _collect_moe_trace_data(path, open_trace):
++    """Collect CPU spans, GPU user ranges, stream scores, and explicit invocation aliases."""
++    cpu = defaultdict(list)
++    gpu = defaultdict(dict)
++    stream_scores = defaultdict(lambda: [0.0, 0])
++    invocation_ids = {}
++    aliases = {}
++
++    with open_trace(path, "rt", encoding="utf-8") as stream:
++        for kind, raw in _trace_items(stream):
++            if kind != "event" or not (
++                "user_annotation" in raw or '"Sequence number"' in raw or '"kernel"' in raw
++            ):
++                continue
++            event = json.loads(raw)
++            if event.get("ph") != "X":
++                continue
++            category = event.get("cat")
++            thread = (event["pid"], event["tid"])
++            if category == "kernel":
++                stream_scores[thread][1] += 1
++                continue
++
++            args = event.get("args", {})
++            external_id = args.get("External id")
++            if external_id is None:
++                continue
++            start, end = event["ts"], event["ts"] + event["dur"]
++            name = event["name"]
++
++            if category == "gpu_user_annotation":
++                gpu[external_id][thread] = (start, end)
++                if name.startswith("ProfilerStep#"):
++                    stream_scores[thread][0] += event["dur"]
++            elif category == "user_annotation":
++                label, _, invocation = name.partition("#")
++                invocation = args.get("MoE invocation id", invocation)
++                if label in _MOE_BACKWARD and invocation != "":
++                    name = label
++                    key = (thread[0], label, invocation)
++                    aliases[external_id] = invocation_ids.setdefault(key, external_id)
++                cpu[thread].append(_CpuSpan(start, end, external_id, name))
++            elif category == "cpu_op" and 0 <= args.get("Sequence number", -1) < _MAX_SEQUENCE_NUMBER:
++                cpu[thread].append(
++                    _CpuSpan(
++                        start,
++                        end,
++                        external_id,
++                        name,
++                        args["Sequence number"],
++                        args.get("Fwd thread id", 0),
++                    )
++                )
++
++    return cpu, gpu, stream_scores, aliases
 +
 +
-+def _checkpoint_gpu_ranges(path, open_trace, recomputed):
++def _match_moe_invocations(cpu, aliases):
++    """Detect recomputed checkpoints and group legacy un-numbered backward nodes."""
++    forward_owner = defaultdict(set)
++    backward_sequences = defaultdict(set)
++    recomputed = {}
++
++    for thread, spans in cpu.items():
++        spans.sort(key=lambda span: (span.start, -span.end))
++        parents: list[_CpuSpan] = []
++        for span in spans:
++            parents = [parent for parent in parents if parent.end >= span.start]
++            if span.sequence is None and span.name in _MOE_LABELS:
++                # Reentrant MoE checkpoint backward includes its forward recomputation.
++                if span.name in _MOE_FORWARD:
++                    for parent in reversed(parents):
++                        if parent.name in _MOE_BACKWARD and span.end <= parent.end:
++                            recomputed[parent.external_id] = (
++                                thread,
++                                span.end,
++                                parent.end,
++                                span.external_id,
++                            )
++                            break
++                parents.append(span)
++            elif span.sequence is not None:
++                for parent in reversed(parents):
++                    if span.end > parent.end:
++                        continue
++                    if parent.name in _MOE_FORWARD and not span.fwd_thread:
++                        forward_owner[(thread[0], span.sequence)].add(parent.external_id)
++                        break
++                    if parent.name in _MOE_BACKWARD and span.fwd_thread:
++                        backward_sequences[parent.external_id].add((thread[0], span.sequence))
++                        break
++
++    # Each backward invocation contains several autograd nodes. Use one of
++    # their original external IDs to represent the complete invocation.
++    representatives = {}
++    for parent_id, sequences in backward_sequences.items():
++        if parent_id in aliases:
++            continue
++        owners = {owner for sequence in sequences for owner in forward_owner.get(sequence, ())}
++        if len(owners) == 1:
++            owner = owners.pop()
++            aliases[parent_id] = representatives.setdefault(owner, parent_id)
++
++    # Older traces lack invocation IDs. FP8 nodes can also have an unavailable
++    # sequence number. Only attach such nodes between two known nodes of the
++    # same backward invocation on the same CPU thread.
++    for spans in cpu.values():
++        previous = None
++        pending = []
++        for span in spans:
++            if span.sequence is not None or span.name not in _MOE_BACKWARD:
++                continue
++            current = aliases.get(span.external_id)
++            if current is None:
++                pending.append(span.external_id)
++                continue
++            if current == previous:
++                aliases.update((node_id, current) for node_id in pending)
++            pending.clear()
++            previous = current
++
++    return recomputed
++
++
++def _checkpoint_gpu_ranges(path, open_trace, recomputed, gpu=None):
 +    """Find GPU activities launched by checkpoint backward after recompute."""
++    if not recomputed:
++        return {}
++
 +    intervals = defaultdict(list)
 +    for parent_id, (thread, start, end, _) in recomputed.items():
 +        intervals[thread].append((start, end, parent_id))
@@ -558,121 +654,29 @@ index 0000000000000000000000000000000000000000..a872b7f639db35464e81d5089105374c
 +            continue
 +        first, last = ranges[parent_id].get(thread, (start, end))
 +        ranges[parent_id][thread] = (min(first, start), max(last, end))
++
++    if gpu is not None:
++        # Older traces may omit launch correlation. Use the nested forward's
++        # GPU endpoint to trim the existing checkpoint annotation in that case.
++        for parent_id, (_, _, _, forward_id) in recomputed.items():
++            if ranges.get(parent_id):
++                continue
++            forward_ends = defaultdict(float)
++            for (pid, _), (_, last) in gpu.get(forward_id, {}).items():
++                forward_ends[pid] = max(forward_ends[pid], last)
++            ranges[parent_id] = {
++                thread: (max(first, forward_ends[thread[0]]), last)
++                for thread, (first, last) in gpu.get(parent_id, {}).items()
++                if last > forward_ends[thread[0]]
++            }
 +    return ranges
 +
 +
 +def _moe_gpu_ranges(path, open_trace):
 +    """Group MoE GPU work into one range per invocation on the main stream."""
-+    cpu = defaultdict(list)
-+    gpu = defaultdict(dict)
-+    stream_scores = defaultdict(lambda: [0.0, 0])
-+    invocation_ids = {}
-+    aliases = {}
-+    with open_trace(path, "rt", encoding="utf-8") as stream:
-+        for kind, raw in _trace_items(stream):
-+            if kind != "event" or not ("user_annotation" in raw or '"Sequence number"' in raw or '"kernel"' in raw):
-+                continue
-+            event = json.loads(raw)
-+            category = event.get("cat")
-+            if category == "kernel" and event.get("ph") == "X":
-+                stream_scores[(event["pid"], event["tid"])][1] += 1
-+                continue
-+            args = event.get("args", {})
-+            external_id = args.get("External id")
-+            if external_id is None or event.get("ph") != "X":
-+                continue
-+            start, end = event["ts"], event["ts"] + event["dur"]
-+            thread = (event["pid"], event["tid"])
-+            name = event["name"]
-+            if category == "gpu_user_annotation":
-+                gpu[external_id][thread] = (start, end)
-+                if name.startswith("ProfilerStep#"):
-+                    stream_scores[thread][0] += event["dur"]
-+            elif category == "user_annotation":
-+                label, _, invocation = name.partition("#")
-+                invocation = args.get("MoE invocation id", invocation)
-+                if label in _MOE_BACKWARD and invocation != "":
-+                    name = label
-+                    aliases[external_id] = invocation_ids.setdefault((thread[0], label, invocation), external_id)
-+                cpu[thread].append((start, end, external_id, name, None, None))
-+            elif category == "cpu_op" and 0 <= args.get("Sequence number", -1) < 2147483647:
-+                cpu[thread].append((start, end, external_id, name,
-+                                    args["Sequence number"], args.get("Fwd thread id", 0)))
-+
-+    # Autograd's sequence number connects a backward node to the forward op.
-+    # Record that relation while walking the enclosing CPU MoE annotations.
-+    forward_owner = defaultdict(set)
-+    backward_sequences = defaultdict(set)
-+    recomputed = {}
-+    for thread, events in cpu.items():
-+        events.sort(key=lambda event: (event[0], -event[1]))
-+        parents = []
-+        for start, end, external_id, name, sequence, fwd_thread in events:
-+            parents = [parent for parent in parents if parent[1] >= start]
-+            if sequence is None and name in _MOE_LABELS:
-+                # Reentrant MoE checkpoint backward includes its forward recomputation.
-+                if name in _MOE_FORWARD:
-+                    for _, parent_end, parent_id, parent_name in reversed(parents):
-+                        if parent_name in _MOE_BACKWARD and end <= parent_end:
-+                            recomputed[parent_id] = (thread, end, parent_end, external_id)
-+                            break
-+                parents.append((start, end, external_id, name))
-+            elif sequence is not None:
-+                for _, parent_end, parent_id, parent_name in reversed(parents):
-+                    if end > parent_end:
-+                        continue
-+                    if parent_name in _MOE_FORWARD and not fwd_thread:
-+                        forward_owner[(thread[0], sequence)].add(parent_id)
-+                        break
-+                    if parent_name in _MOE_BACKWARD and fwd_thread:
-+                        backward_sequences[parent_id].add((thread[0], sequence))
-+                        break
-+
-+    # Each backward invocation contains several autograd nodes. Use one of
-+    # their original external IDs to represent the complete invocation.
-+    representatives = {}
-+    for parent_id, sequences in backward_sequences.items():
-+        if parent_id in aliases:
-+            continue
-+        owners = {owner for sequence in sequences for owner in forward_owner.get(sequence, ())}
-+        if len(owners) == 1:
-+            owner = owners.pop()
-+            aliases[parent_id] = representatives.setdefault(owner, parent_id)
-+
-+    # Older traces lack invocation IDs. FP8 nodes can also have an unavailable
-+    # sequence number. Only attach such nodes between two known nodes of the
-+    # same backward invocation on the same CPU thread.
-+    for events in cpu.values():
-+        previous = None
-+        pending = []
-+        for _, _, parent_id, name, sequence, _ in events:
-+            if sequence is not None or name not in _MOE_BACKWARD:
-+                continue
-+            current = aliases.get(parent_id)
-+            if current is None:
-+                pending.append(parent_id)
-+                continue
-+            if current == previous:
-+                aliases.update((node_id, current) for node_id in pending)
-+            pending.clear()
-+            previous = current
-+
-+    # The GPU range for the checkpoint node itself includes both phases.
-+    # Use launch correlation to keep only the kernels launched after recompute.
-+    checkpoint_ranges = _checkpoint_gpu_ranges(path, open_trace, recomputed) if recomputed else {}
-+    for parent_id, (_, _, _, forward_id) in recomputed.items():
-+        if parent_id in checkpoint_ranges:
-+            continue
-+        # Older traces may omit launch correlation. Use the nested forward's
-+        # GPU endpoint to trim the existing checkpoint annotation in that case.
-+        forward_ends = defaultdict(float)
-+        for (pid, _), (_, last) in gpu.get(forward_id, {}).items():
-+            forward_ends[pid] = max(forward_ends[pid], last)
-+        checkpoint_ranges[parent_id] = {
-+            thread: (max(first, forward_ends[thread[0]]), last)
-+            for thread, (first, last) in gpu.get(parent_id, {}).items()
-+            if last > forward_ends[thread[0]]
-+        }
++    cpu, gpu, stream_scores, aliases = _collect_moe_trace_data(path, open_trace)
++    recomputed = _match_moe_invocations(cpu, aliases)
++    checkpoint_ranges = _checkpoint_gpu_ranges(path, open_trace, recomputed, gpu)
 +
 +    # Prefer the stream carrying ProfilerStep, with kernel count as a fallback.
 +    main_streams = {}
@@ -681,24 +685,25 @@ index 0000000000000000000000000000000000000000..a872b7f639db35464e81d5089105374c
 +
 +    ranges = {}
 +    replaced_ids = set()
-+    for events in cpu.values():
-+        parents = []
-+        for start, end, external_id, name, sequence, _ in events:
-+            if sequence is not None:
++    for spans in cpu.values():
++        parents: list[_CpuSpan] = []
++        for span in spans:
++            if span.sequence is not None:
 +                continue
-+            parents = [parent for parent in parents if parent[1] >= start]
-+            if name in _MOE_LABELS:
-+                parents.append((start, end, external_id, name))
-+            for _, parent_end, parent_id, parent_name in parents:
-+                if end > parent_end:
++            parents = [parent for parent in parents if parent.end >= span.start]
++            if span.name in _MOE_LABELS:
++                parents.append(span)
++            for parent in parents:
++                if span.end > parent.end:
 +                    continue
++                parent_id = parent.external_id
 +                group_id = aliases.get(parent_id, parent_id)
 +                if parent_id in checkpoint_ranges:
-+                    if external_id != parent_id:
++                    if span.external_id != parent_id:
 +                        continue
 +                    gpu_ranges = checkpoint_ranges[parent_id]
 +                else:
-+                    gpu_ranges = gpu.get(external_id, {})
++                    gpu_ranges = gpu.get(span.external_id, {})
 +                for (pid, tid), (first, last) in gpu_ranges.items():
 +                    key = (group_id, pid, main_streams.setdefault(pid, tid))
 +                    if key in ranges:
@@ -706,12 +711,34 @@ index 0000000000000000000000000000000000000000..a872b7f639db35464e81d5089105374c
 +                        first = min(first, old["ts"])
 +                        last = max(last, old["ts"] + old["dur"])
 +                    ranges[key] = {
-+                        "ph": "X", "cat": "gpu_user_annotation", "name": parent_name,
-+                        "pid": pid, "tid": key[2], "ts": first, "dur": last - first,
++                        "ph": "X",
++                        "cat": "gpu_user_annotation",
++                        "name": parent.name,
++                        "pid": pid,
++                        "tid": key[2],
++                        "ts": first,
++                        "dur": last - first,
 +                        "args": {"External id": group_id},
 +                    }
 +                    replaced_ids.add(parent_id)
 +    return ranges, replaced_ids
++
++
++def _rewrite_moe_event(raw: str, replaced_ids: set[int]) -> str | None:
++    """Drop replaced MoE GPU ranges and normalize MoE backward CPU labels."""
++    if "user_annotation" not in raw or "MoE::" not in raw:
++        return raw
++    event = json.loads(raw)
++    category = event.get("cat")
++    if category == "gpu_user_annotation" and event.get("args", {}).get("External id") in replaced_ids:
++        return None
++    if category == "user_annotation":
++        label, _, invocation = event["name"].partition("#")
++        if label in _MOE_BACKWARD and invocation:
++            event["name"] = label
++            event["args"]["MoE invocation id"] = invocation
++            return json.dumps(event)
++    return raw
 +
 +
 +def expand_moe_gpu_annotations(path):
@@ -722,27 +749,20 @@ index 0000000000000000000000000000000000000000..a872b7f639db35464e81d5089105374c
 +    if not ranges:
 +        return
 +
++    options = {"compresslevel": 3} if path.suffix == ".gz" else {}
 +    with tempfile.TemporaryDirectory(dir=path.parent) as directory:
 +        temporary = Path(directory) / path.name
-+        options = {"compresslevel": 3} if path.suffix == ".gz" else {}
-+        with open_trace(path, "rt", encoding="utf-8") as source, \
-+                open_trace(temporary, "wt", encoding="utf-8", **options) as output:
++        with (
++            open_trace(path, "rt", encoding="utf-8") as source,
++            open_trace(temporary, "wt", encoding="utf-8", **options) as output,
++        ):
 +            separator = "\n"
 +            for kind, raw in _trace_items(source):
 +                if kind == "event":
-+                    if "user_annotation" in raw and "MoE::" in raw:
-+                        event = json.loads(raw)
-+                        category = event.get("cat")
-+                        if category == "gpu_user_annotation" and event.get("args", {}).get("External id") in replaced_ids:
-+                            continue
-+                        if category == "user_annotation":
-+                            label, _, invocation = event["name"].partition("#")
-+                            if label in _MOE_BACKWARD and invocation:
-+                                event["name"] = label
-+                                event["args"]["MoE invocation id"] = invocation
-+                                raw = json.dumps(event)
-+                    output.write(separator + raw)
-+                    separator = ",\n"
++                    rewritten = _rewrite_moe_event(raw, replaced_ids)
++                    if rewritten is not None:
++                        output.write(separator + rewritten)
++                        separator = ",\n"
 +                elif kind == "end":
 +                    for event in ranges.values():
 +                        output.write(separator + json.dumps(event))
@@ -754,8 +774,40 @@ index 0000000000000000000000000000000000000000..a872b7f639db35464e81d5089105374c
 +        os.replace(temporary, path)
 +
 +
-+def _install_moe_annotations() -> None:
-+    """Annotate MoE backward nodes and complete their GPU ranges on export."""
++# ---------------------------------------------------------------------------
++# Target resolution & installation
++# ---------------------------------------------------------------------------
++
++_FUSED_MHC_MODULE = f"{_MCORE}.fusions.fused_mhc_kernels"
++_installed = False
++
++
++def _split(path: str) -> tuple[object, str]:
++    """Return ``(owner, attribute)`` for a dotted path such as ``pkg.mod.Class.fn``."""
++    parts = path.split(".")
++    for i in range(len(parts) - 1, 0, -1):
++        try:
++            owner = importlib.import_module(".".join(parts[:i]))
++        except ImportError:
++            continue
++        for name in parts[i:-1]:
++            owner = getattr(owner, name)
++        return owner, parts[-1]
++    raise ImportError(path)
++
++
++def _rebind_aliases(attr: str, original, annotated) -> None:
++    """Rebind ``attr`` in modules that did ``from x import attr`` before the patch."""
++    for module in list(sys.modules.values()):
++        try:
++            if vars(module).get(attr) is original:
++                setattr(module, attr, annotated)
++        except TypeError:  # sys.modules may hold None or objects without __dict__
++            continue
++
++
++def _patch_moe_backward() -> None:
++    """Tag autograd nodes created by each MoELayer.forward with an invocation ID."""
 +    from megatron.core.transformer.moe.moe_layer import MoELayer
 +
 +    forward = MoELayer.forward
@@ -775,6 +827,9 @@ index 0000000000000000000000000000000000000000..a872b7f639db35464e81d5089105374c
 +
 +    MoELayer.forward = forward_wrapper
 +
++
++def _patch_trace_export() -> None:
++    """Expand MoE GPU annotations automatically whenever Chrome traces are exported."""
 +    export = torch.profiler.profile.export_chrome_trace
 +
 +    @functools.wraps(export)
@@ -793,8 +848,9 @@ index 0000000000000000000000000000000000000000..a872b7f639db35464e81d5089105374c
 +
 +    torch.profiler.profile.export_chrome_trace = export_wrapper
 +
-+    # Every training rank calls this function, including ranks that are not profiled.
-+    # Synchronize after the scheduled trace export, before starting another MoE step.
++
++def _patch_profiling_barrier() -> None:
++    """Synchronize all ranks after the scheduled trace export, before starting another MoE step."""
 +    from megatron.bridge.training import profiling
 +
 +    profiling_step = profiling.handle_profiling_step
@@ -817,6 +873,49 @@ index 0000000000000000000000000000000000000000..a872b7f639db35464e81d5089105374c
 +    _rebind_aliases("handle_profiling_step", profiling_step, profiling_step_wrapper)
 +
 +
++def _install_moe_annotations() -> None:
++    """Annotate MoE backward nodes, complete their GPU ranges on export, and sync ranks."""
++    _patch_moe_backward()
++    _patch_trace_export()
++    _patch_profiling_barrier()
++
++
++def _install_target(path: str, labels, custom_op_type) -> None:
++    """Wrap a single dotted target path if its module and attribute exist."""
++    label, backward = labels if isinstance(labels, tuple) else (labels, None)
++    if isinstance(label, str) and label.endswith("::{phase}"):
++        label = _phased(label.removesuffix("::{phase}"))
++    try:
++        owner, attr = _split(path)
++        raw = vars(owner).get(attr)
++        # Wrap the plain function so classmethod/staticmethod binding is preserved below.
++        func = raw.__func__ if isinstance(raw, (staticmethod, classmethod)) else getattr(owner, attr)
++    except (ImportError, AttributeError):
++        # Backend not installed or kernel compiled out: nothing to annotate.
++        return
++
++    if isinstance(func, custom_op_type):
++        # The dispatcher reads these registered kernels directly.
++        # Preserve the CustomOpDef, including its fake and autograd implementations.
++        kernels = getattr(func, "_backend_fns", None)
++        if isinstance(kernels, dict):
++            for device_type, kernel in kernels.items():
++                kernels[device_type] = _record(label)(kernel)
++        return
++
++    annotated = _record(label, backward=backward)(func)
++    wrapped = type(raw)(annotated) if isinstance(raw, (staticmethod, classmethod)) else annotated
++    setattr(owner, attr, wrapped)
++    _rebind_aliases(attr, func, annotated)
++
++    if owner.__name__ == _FUSED_MHC_MODULE:
++        # Triton dispatch stores the original callable in this table at import time.
++        implementations = vars(owner).get("_TRITON_IMPLS", {})
++        for key, implementation in implementations.items():
++            if implementation is func:
++                implementations[key] = annotated
++
++
 +def install() -> None:
 +    """Annotate every target that exists on this install; safe to call twice."""
 +    global _installed
@@ -825,36 +924,8 @@ index 0000000000000000000000000000000000000000..a872b7f639db35464e81d5089105374c
 +    _installed = True
 +    _install_moe_annotations()
 +    custom_op_type = getattr(torch.library, "CustomOpDef", ())
-+
 +    for path, labels in _TARGETS.items():
-+        label, backward = labels if isinstance(labels, tuple) else (labels, None)
-+        if isinstance(label, str) and label.endswith("::{phase}"):
-+            label = _phased(label.removesuffix("::{phase}"))
-+        try:
-+            owner, attr = _split(path)
-+            raw = vars(owner).get(attr)
-+            # wrap the plain function, so classmethod/staticmethod binding is preserved below
-+            func = raw.__func__ if isinstance(raw, (staticmethod, classmethod)) else getattr(owner, attr)
-+            if isinstance(func, custom_op_type):
-+                # The dispatcher reads these registered kernels directly.
-+                # Preserve the CustomOpDef, including its fake and autograd implementations.
-+                kernels = getattr(func, "_backend_fns", None)
-+                if isinstance(kernels, dict):
-+                    for device_type, kernel in kernels.items():
-+                        kernels[device_type] = _record(label)(kernel)
-+                continue
-+            annotated = _record(label, backward=backward)(func)
-+        except (ImportError, AttributeError):
-+            # backend not installed or kernel compiled out: nothing to annotate
-+            continue
-+        setattr(owner, attr, type(raw)(annotated) if isinstance(raw, (staticmethod, classmethod)) else annotated)
-+        _rebind_aliases(attr, func, annotated)
-+        if owner.__name__ == _MHC_FUSED:
-+            # Triton dispatch stores the original callable in this table at import time.
-+            implementations = vars(owner).get("_TRITON_IMPLS", {})
-+            for key, implementation in implementations.items():
-+                if implementation is func:
-+                    implementations[key] = annotated
++        _install_target(path, labels, custom_op_type)
 diff --git a/3rdparty/Megatron-LM/megatron/core/transformer/moe/moe_layer.py b/3rdparty/Megatron-LM/megatron/core/transformer/moe/moe_layer.py
 index fbc519b580fd7e27b4a51729dac8424802b7cb4f..164d95dfa65559e27276078956def5704d57dc05 100644
 --- a/3rdparty/Megatron-LM/megatron/core/transformer/moe/moe_layer.py

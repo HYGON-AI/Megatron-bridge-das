@@ -1,5 +1,5 @@
 diff --git a/3rdparty/Megatron-LM/megatron/core/fusions/fused_mhc_kernels.py b/3rdparty/Megatron-LM/megatron/core/fusions/fused_mhc_kernels.py
-index b288190a4f06c168b82084048a77ded38de59c52..92486dce31c19274aa50000d8b9ba62428549d50 100644
+index b288190a4f06c168b82084048a77ded38de59c52..493a85af98fbc93d76ad95dfe15496b8ffe90d0e 100644
 --- a/3rdparty/Megatron-LM/megatron/core/fusions/fused_mhc_kernels.py
 +++ b/3rdparty/Megatron-LM/megatron/core/fusions/fused_mhc_kernels.py
 @@ -84,6 +84,23 @@ except ImportError:
@@ -7,11 +7,11 @@ index b288190a4f06c168b82084048a77ded38de59c52..92486dce31c19274aa50000d8b9ba624
  
  
 +# ---------------------------------------------------------------------------
-+# Check HIP (fused_mhc) availability
++# Check HIP availability
 +# ---------------------------------------------------------------------------
 +_HIP_AVAILABLE = False
 +try:
-+    from fused_mhc import (
++    from flash_train.torch import (
 +        FusedSinkhorn as HipFusedSinkhorn,
 +        FusedHAggregate as HipFusedHAggregate,
 +        FusedHPostBDA as HipFusedHPostBDA,
