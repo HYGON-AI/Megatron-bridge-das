@@ -79,10 +79,10 @@ index 0000000..c9d87c2
 +]
 diff --git a/src/megatron/bridge/recipes/glm5next/bw1101/glm53_flash.py b/src/megatron/bridge/recipes/glm5next/bw1101/glm53_flash.py
 new file mode 100644
-index 0000000..b2339b5
+index 0000000..3b4c7fb
 --- /dev/null
 +++ b/src/megatron/bridge/recipes/glm5next/bw1101/glm53_flash.py
-@@ -0,0 +1,398 @@
+@@ -0,0 +1,402 @@
 +# Copyright (c) 2026, NVIDIA CORPORATION.  All rights reserved.
 +# Copyright (c) 2026 Hygon Information Technology Co., Ltd.
 +# Modified by Hygon Information Technology Co., Ltd., 2026.
@@ -101,6 +101,8 @@ index 0000000..b2339b5
 +"""BW1101 recipes for GLM-5.3-Flash."""
 +
 +from __future__ import annotations
++
++import torch
 +
 +from megatron.bridge import AutoBridge
 +from megatron.bridge.models.glm_moe_dsa.glm5_provider import split_glm_pattern
@@ -175,7 +177,8 @@ index 0000000..b2339b5
 +    cfg.model.moe_flex_dispatcher_backend = None
 +    cfg.model.moe_shared_expert_overlap = False
 +    cfg.model.moe_router_force_load_balancing = False
-+    cfg.model.moe_megakernel_backend = "mega_moe"
++    if torch.version.hip is not None:
++        cfg.model.moe_megakernel_backend = "mega_moe"
 +    cfg.model.persist_layer_norm = True
 +    cfg.model.bias_dropout_fusion = True
 +    cfg.model.bias_activation_fusion = True
@@ -287,7 +290,8 @@ index 0000000..b2339b5
 +    cfg.model.moe_router_force_load_balancing = False
 +    cfg.model.moe_permute_fusion = True
 +    cfg.model.moe_grouped_gemm = True
-+    cfg.model.moe_megakernel_backend = "mega_moe"
++    if torch.version.hip is not None:
++        cfg.model.moe_megakernel_backend = "mega_moe"
 +    cfg.model.deallocate_pipeline_outputs = True
 +    cfg.model.persist_layer_norm = True
 +    cfg.model.bias_dropout_fusion = True
