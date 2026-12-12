@@ -212,7 +212,7 @@ SAVE_LOG=${SAVE_DIR}/${MODE}_logs/mpi_$(date +%F-%H%M).log
 conver_nodes=2
 conver_tp=1
 conver_pp=2
-conver_ep=8
+conver_ep=4
 conver_etp=1
 
 CONVER_ARGS=(
