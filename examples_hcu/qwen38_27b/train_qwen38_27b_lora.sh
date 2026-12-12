@@ -224,7 +224,6 @@ if [ -e "${LOCAL_CORE_PATH}/iter_0000000/.metadata" ]; then
     echo -e "${GREEN}Phase 1: base checkpoint already present at ${LOCAL_CORE_PATH} - skipping import.${RESET}"
 else
     echo -e "${GREEN}Phase 1: importing ${LOCAL_HF_PATH} -> ${LOCAL_CORE_PATH} (TP=${conver_tp} PP=${conver_pp} CP=${conver_cp})${RESET}"
-    source /opt/dtk/env.sh
     source ${BRIDGE_ENV_SCRIPT}
     cd ${MEGATRON_PATH}/scripts/conversion
     bash convert.sh import \
@@ -294,7 +293,6 @@ case "${MODE}" in
                 --mca plm_rsh_args "-p ${PORT}" \
                 "${env_args[@]}" \
                 bash -c "
-                source /opt/dtk/env.sh && \
                 source ${BRIDGE_ENV_SCRIPT} && \
                 ${REMOTE_CMD}" 2>&1 | tee "${SAVE_LOG}"
         fi

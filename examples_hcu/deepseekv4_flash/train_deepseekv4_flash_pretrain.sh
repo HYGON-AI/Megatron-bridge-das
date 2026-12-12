@@ -264,7 +264,6 @@ case "${MODE}" in
                 --mca plm_rsh_args "-p ${PORT}" \
                 "${env_args[@]}" \
                 bash -c "
-                source /opt/dtk/env.sh && \
                 source ${BRIDGE_ENV_SCRIPT} && \
                 ${REMOTE_CMD}" 2>&1 | tee "${SAVE_LOG}"
         fi
