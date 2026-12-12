@@ -210,7 +210,7 @@ if [[ ${RECIPE} == *bw1000* ]]; then
     conver_ep=32
     conver_etp=1
 else
-    conver_nodes=4
+    conver_nodes=2
     conver_tp=4
     conver_pp=1
     conver_ep=8
