@@ -1,6 +1,11 @@
 CURRENT_DIR="$( cd "$( dirname "$0" )" && pwd )"
 MEGATRON_PATH=$( dirname $( dirname ${CURRENT_DIR}))
 
+# Load DTK environment when running on Hygon; skip on NVIDIA.
+if [ -f /opt/dtk/env.sh ]; then
+  source /opt/dtk/env.sh
+fi
+
 # These variables should not be modified.
 export PYTHONWARNINGS=ignore
 export TRANSFORMERS_VERBOSITY=error
