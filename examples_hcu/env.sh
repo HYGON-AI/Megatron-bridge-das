@@ -8,6 +8,7 @@ fi
 
 # These variables should not be modified.
 export PYTHONWARNINGS=ignore
+export PYTHONDONTWRITEBYTECODE=1
 export TRANSFORMERS_VERBOSITY=error
 export TOKENIZERS_PARALLELISM=false
 export TORCH_CPP_LOG_LEVEL=fatal
