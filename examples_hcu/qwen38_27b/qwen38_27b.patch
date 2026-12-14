@@ -224,7 +224,7 @@ new file mode 100644
 index 0000000000000000000000000000000000000000..b73640d871d994b9e57b2ec383a073b573f5948e
 --- /dev/null
 +++ b/src/megatron/bridge/recipes/qwen_vl/bw1300/qwen38_vl.py
-@@ -0,0 +1,62 @@
+@@ -0,0 +1,65 @@
 +# Copyright (c) 2026, NVIDIA CORPORATION.  All rights reserved.
 +# Copyright (c) 2026 Hygon Information Technology Co., Ltd.
 +# Modified by Hygon Information Technology Co., Ltd., 2026.
@@ -255,6 +255,7 @@ index 0000000000000000000000000000000000000000..b73640d871d994b9e57b2ec383a073b5
 +def qwen35_vl_27b_pretrain_32gpu_bw1300_bf16_mock_config() -> ConfigContainer:
 +    """Return the BW1300 recipe for 32-GPU BF16 mock pretraining."""
 +    cfg = qwen35_vl_27b_pretrain_32gpu_bw1101_bf16_mock_config()
++
 +    cfg.env_vars = {
 +        **cfg.env_vars,
 +        "DEEP_EP_NORMAL_MNVL": 1,
@@ -265,6 +266,7 @@ index 0000000000000000000000000000000000000000..b73640d871d994b9e57b2ec383a073b5
 +def qwen35_vl_27b_sft_16gpu_bw1300_bf16_config() -> ConfigContainer:
 +    """Return the BW1300 recipe for 16-GPU BF16 full fine-tuning."""
 +    cfg = qwen35_vl_27b_sft_16gpu_bw1101_bf16_config()
++
 +    cfg.env_vars = {
 +        **cfg.env_vars,
 +        "DEEP_EP_NORMAL_MNVL": 1,
@@ -275,6 +277,7 @@ index 0000000000000000000000000000000000000000..b73640d871d994b9e57b2ec383a073b5
 +def qwen35_vl_27b_peft_8gpu_bw1300_bf16_config() -> ConfigContainer:
 +    """Return the BW1300 recipe for 8-GPU BF16 LoRA fine-tuning."""
 +    cfg = qwen35_vl_27b_peft_8gpu_bw1101_bf16_config()
++
 +    cfg.env_vars = {
 +        **cfg.env_vars,
 +        "DEEP_EP_NORMAL_MNVL": 1,
