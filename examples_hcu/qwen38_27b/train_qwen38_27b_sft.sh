@@ -118,7 +118,7 @@ OPTIMIZER_CONFIG=(
 declare -A RECIPE_PARALLEL_CONFIG=(
     # BW1101 recipes
     [qwen35_vl_27b_sft_8gpu_bw1101_bf16_config]="4 2 1"
-    [qwen35_vl_27b_sft_16gpu_bw1101_bf16_config]="4 4 1"
+    [qwen35_vl_27b_sft_16gpu_bw1101_bf16_config]="4 2 1"
 
     # BW1300 recipes
     [qwen35_vl_27b_sft_16gpu_bw1300_bf16_config]="4 4 1"
