@@ -16,6 +16,7 @@ MODE=${2:-}
 HOSTFILE=${3:-}
 NODES=${4:-}
 PROFILING="" # If you want to profiling, please set this var to torch
+DETERMINISTIC=${DETERMINISTIC:-0} # If you want to run deterministic, please set this var to 1
 
 RED="\033[31m"
 YELLOW="\033[33m"
@@ -23,10 +24,10 @@ RESET="\033[0m"
 
 # supported recipes
 SUPPORTED_RECIPES=(
-    glm53_flash_sft_16gpu_bw1101_bf16_test_config
-    glm53_flash_sft_16gpu_bw1300_bf16_test_config
     glm53_flash_sft_384gpu_bw1000_bf16_config
     glm53_flash_sft_32gpu_bw1000_bf16_test_config
+    glm53_flash_sft_16gpu_bw1101_bf16_test_config
+    glm53_flash_sft_16gpu_bw1300_bf16_test_config
 )
 
 # Validate RECIPE argument
@@ -87,7 +88,7 @@ DATA_CONFIG=(
 )
 
 # ===================================== Train Config =====================================
-TRAIN_ITERS=100
+TRAIN_ITERS=${TRAIN_ITERS:-100}
 
 TRAIN_CONFIG=(
     train.train_iters=${TRAIN_ITERS}
@@ -108,15 +109,15 @@ OPTIMIZER_CONFIG=(
 # Values are ordered as: TP PP EP ETP CP.
 # Add every new recipe here so its topology is explicit.
 declare -A RECIPE_PARALLEL_CONFIG=(
+    # BW1000 recipes
+    [glm53_flash_sft_384gpu_bw1000_bf16_config]="4 6 32 1 1"
+    [glm53_flash_sft_32gpu_bw1000_bf16_test_config]="2 1 16 1 1"
+
     # BW1101 recipes
     [glm53_flash_sft_16gpu_bw1101_bf16_test_config]="1 1 16 1 1"
 
     # BW1300 recipes
     [glm53_flash_sft_16gpu_bw1300_bf16_test_config]="1 1 16 1 1"
-
-    # BW1000 recipes
-    [glm53_flash_sft_384gpu_bw1000_bf16_config]="4 6 32 1 1"
-    [glm53_flash_sft_32gpu_bw1000_bf16_test_config]="4 1 32 1 1"
 )
 
 PARALLEL_VALUES=${RECIPE_PARALLEL_CONFIG[${RECIPE}]:-}
@@ -235,6 +236,13 @@ case "${MODE}" in
 
         if [[ $PROFILING == "torch" ]]; then
             RECIPE_ARGS+=(${PROFILING_CONFIG[@]})
+        fi
+
+        if [[ $DETERMINISTIC == "1" ]]; then
+            RECIPE_ARGS+=(
+                --deterministic
+                model.moe_megakernel_backend=null
+            )
         fi
 
         if (( NNODES == 1 )); then
