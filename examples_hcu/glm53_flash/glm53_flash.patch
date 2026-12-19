@@ -85,7 +85,7 @@ new file mode 100644
 index 0000000..7e99ecf
 --- /dev/null
 +++ b/src/megatron/bridge/recipes/glm5next/bw1000/glm53_flash.py
-@@ -0,0 +1,202 @@
+@@ -0,0 +1,196 @@
 +# Copyright (c) 2026, NVIDIA CORPORATION.  All rights reserved.
 +# Copyright (c) 2026 Hygon Information Technology Co., Ltd.
 +# Modified by Hygon Information Technology Co., Ltd., 2026.
@@ -122,7 +122,7 @@ index 0000000..7e99ecf
 +
 +
 +def glm53_flash_sft_384gpu_bw1000_bf16_config() -> ConfigContainer:
-+    """GLM-5.3-Flash bounded SFT on 16 BW1000 GPUs."""
++    """GLM-5.3-Flash bounded SFT on 384 BW1000 GPUs."""
 +    cfg = _sft_common()
 +
 +    cfg.model = AutoBridge.from_hf_pretrained(_GLM53_MODEL_ID).get_model_config()
@@ -154,6 +154,7 @@ index 0000000..7e99ecf
 +    cfg.model.freeze_vision_model = True
 +    cfg.model.freeze_vision_projection = True
 +    cfg.model.gradient_accumulation_fusion = True
++    cfg.model.hybrid_layer_pattern = "K-K-K-DEKEKEKE|DEKEKEKEDEKEKEKE|DEKEKEKEDEKEKEKE|DEKEKEKEDEKEKEKE|DEKEKEKEDEKEKEKE|DEKEKEKEDEKE"
 +    cfg.model.mhc_keep_mappings_in_fp32 = False
 +    cfg.model.mhc_norm_eps_inside_sqrt = False
 +    cfg.model.microbatch_group_size_per_vp_stage = 6
@@ -237,10 +238,6 @@ index 0000000..7e99ecf
 +    cfg.dataset.seq_length = 4096
 +    # =========================== data config ===========================
 +
-+    # =========================== test config ===========================
-+    cfg.model.hybrid_layer_pattern = "K-K-K-DEKEKEKE|DEKEKEKEDEKEKEKE|DEKEKEKEDEKEKEKE|DEKEKEKEDEKEKEKE|DEKEKEKEDEKEKEKE|DEKEKEKEDEKE"
-+    # =========================== test config ===========================
-+
 +    cfg.env_vars = {
 +        **COMMON_RECIPE_ENV_VARS,
 +        "CUDA_DEVICE_MAX_CONNECTIONS": 32,
@@ -254,33 +251,30 @@ index 0000000..7e99ecf
 +        "TORCH_NCCL_AVOID_RECORD_STREAMS": 1,
 +        "USE_MNNVL": 1,
 +        "NVTE_USE_HIPBLASLT_GROUPEDGEMM": 1,
-+        "PRIMUS_TURBO_MEGAMOE_RPC": 1,
 +    }
 +    return cfg
 +
 +def glm53_flash_sft_32gpu_bw1000_bf16_test_config() -> ConfigContainer:
 +    """GLM-5.3-Flash bounded SFT on 16 BW1000 GPUs."""
 +    cfg = glm53_flash_sft_384gpu_bw1000_bf16_config()
-+    # =========================== test config ===========================
-+    cfg.model.hybrid_layer_pattern = "K-K-K-DEKEKEKEDEKE"
-+    cfg.model.num_layers = 18
-+    cfg.model.moe_layer_freq = [0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1]
-+    # =========================== test config ===========================
 +
 +    # =========================== parallel config ===========================
-+    cfg.model.tensor_model_parallel_size = 4
-+    cfg.model.sequence_parallel = True
++    cfg.model.tensor_model_parallel_size = 2
 +    cfg.model.pipeline_model_parallel_size = 1
-+    cfg.model.expert_model_parallel_size = 32
++    cfg.model.expert_model_parallel_size = 16
 +    cfg.model.expert_tensor_parallel_size = 1
++    cfg.model.context_parallel_size = 1
 +    # =========================== parallel config ===========================
 +
 +    # =========================== train config ===========================
 +    cfg.train.global_batch_size = 32
-+    cfg.train.micro_batch_size = 1
-+    cfg.dataset.seq_length = 4096
-+    cfg.model.seq_length = 4096
 +    # =========================== train config ===========================
++
++    # =========================== test config ===========================
++    cfg.model.hybrid_layer_pattern = "K-K-K-DEKE"
++    cfg.model.moe_layer_freq = [0, 0, 0, 0, 0, 0, 0, 1, 0, 1]
++    cfg.model.num_layers = 10
++    # =========================== test config ===========================
 +
 +    return cfg
 +
