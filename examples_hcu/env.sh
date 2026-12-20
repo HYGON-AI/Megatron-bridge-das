@@ -7,6 +7,7 @@ if [ -f /opt/dtk/env.sh ]; then
 fi
 
 # These variables should not be modified.
+ulimit -n 65536
 export PYTHONWARNINGS=ignore
 export PYTHONDONTWRITEBYTECODE=1
 export TRANSFORMERS_VERBOSITY=error
