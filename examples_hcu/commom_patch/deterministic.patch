@@ -1,8 +1,8 @@
 diff --git a/3rdparty/Megatron-LM/megatron/core/ssm/gated_delta_net/kda.py b/3rdparty/Megatron-LM/megatron/core/ssm/gated_delta_net/kda.py
-index 123d7bd..4ac1c10 100644
+index 7a060bc..d2b2e52 100644
 --- a/3rdparty/Megatron-LM/megatron/core/ssm/gated_delta_net/kda.py
 +++ b/3rdparty/Megatron-LM/megatron/core/ssm/gated_delta_net/kda.py
-@@ -57,6 +57,59 @@ class KimiDeltaAttentionSubmodules(GatedDeltaNetSubmodules):
+@@ -58,6 +58,59 @@ class KimiDeltaAttentionSubmodules(GatedDeltaNetSubmodules):
      g_b_proj: ModuleSpec | type = IdentityOp
  
  
@@ -62,7 +62,7 @@ index 123d7bd..4ac1c10 100644
  class KimiDeltaAttention(_GDNBase):
      """Channel-wise Gated DeltaNet variant with direct Q/K/V/F/G projections.
  
-@@ -249,6 +302,10 @@ class KimiDeltaAttention(_GDNBase):
+@@ -276,6 +329,10 @@ class KimiDeltaAttention(_GDNBase):
              weight = self.out_norm.weight
              if self.config.layernorm_zero_centered_gamma:
                  weight = weight + 1
@@ -73,7 +73,7 @@ index 123d7bd..4ac1c10 100644
              return rms_norm_gated(
                  x, gate, weight, None, activation="sigmoid", eps=self.config.layernorm_epsilon
              )
-@@ -332,11 +389,6 @@ class KimiDeltaAttention(_GDNBase):
+@@ -359,11 +416,6 @@ class KimiDeltaAttention(_GDNBase):
          if packed_seq_params is not None and packed_seq_params.qkv_format == "thd":
              if batch != 1:
                  raise ValueError("Packed KDA expects batch dimension to be 1.")
@@ -85,7 +85,7 @@ index 123d7bd..4ac1c10 100644
              cu_seqlens_q = self._resolve_cu_seqlens(
                  packed_seq_params.cu_seqlens_q_padded,
                  packed_seq_params.cu_seqlens_q,
-@@ -677,18 +729,32 @@ class KimiDeltaAttention(_GDNBase):
+@@ -704,18 +756,32 @@ class KimiDeltaAttention(_GDNBase):
              else None
          )
          if self.config.deterministic_mode or causal_conv1d is None:
@@ -131,7 +131,7 @@ index 123d7bd..4ac1c10 100644
              if self.activation not in ("silu", "swish"):
                  raise ValueError(f"FLA causal convolution requires SiLU, got {self.activation}.")
 diff --git a/3rdparty/Megatron-LM/megatron/training/determinism.py b/3rdparty/Megatron-LM/megatron/training/determinism.py
-index 23aae6340..cb4bf2f44 100644
+index 23aae63..cb4bf2f 100644
 --- a/3rdparty/Megatron-LM/megatron/training/determinism.py
 +++ b/3rdparty/Megatron-LM/megatron/training/determinism.py
 @@ -45,6 +45,9 @@ DETERMINISM_ENV_VAR_DEFAULTS: dict[str, str] = {
@@ -145,7 +145,7 @@ index 23aae6340..cb4bf2f44 100644
      # autotuner in the megatron.core.tuning scope without timing, and the variable only
      # changes Triton's behaviour for kernels outside it. See apply_determinism_env().
 diff --git a/3rdparty/Megatron-LM/megatron/core/transformer/experimental_attention_variant/dsa_cudnn_kernels.py b/3rdparty/Megatron-LM/megatron/core/transformer/experimental_attention_variant/dsa_cudnn_kernels.py
-index 82578b0ee..be28792cd 100644
+index 82578b0..be28792 100644
 --- a/3rdparty/Megatron-LM/megatron/core/transformer/experimental_attention_variant/dsa_cudnn_kernels.py
 +++ b/3rdparty/Megatron-LM/megatron/core/transformer/experimental_attention_variant/dsa_cudnn_kernels.py
 @@ -5,6 +5,7 @@
@@ -615,7 +615,7 @@ index 82578b0ee..be28792cd 100644
  
  
 diff --git a/3rdparty/Megatron-LM/megatron/core/transformer/experimental_attention_variant/dsa_kernels.py b/3rdparty/Megatron-LM/megatron/core/transformer/experimental_attention_variant/dsa_kernels.py
-index 0fdf5f41f..519eebd01 100644
+index 0fdf5f4..519eebd 100644
 --- a/3rdparty/Megatron-LM/megatron/core/transformer/experimental_attention_variant/dsa_kernels.py
 +++ b/3rdparty/Megatron-LM/megatron/core/transformer/experimental_attention_variant/dsa_kernels.py
 @@ -4,6 +4,7 @@
