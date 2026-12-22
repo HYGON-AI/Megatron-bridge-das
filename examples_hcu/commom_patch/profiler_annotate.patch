@@ -929,10 +929,10 @@ index 0000000000000000000000000000000000000000..f3e5080c7f62461e19f2194e9ee8e99f
 +    for path, labels in _TARGETS.items():
 +        _install_target(path, labels, custom_op_type)
 diff --git a/3rdparty/Megatron-LM/megatron/core/transformer/moe/moe_layer.py b/3rdparty/Megatron-LM/megatron/core/transformer/moe/moe_layer.py
-index fbc519b580fd7e27b4a51729dac8424802b7cb4f..164d95dfa65559e27276078956def5704d57dc05 100644
+index f5a461b..440ff87 100644
 --- a/3rdparty/Megatron-LM/megatron/core/transformer/moe/moe_layer.py
 +++ b/3rdparty/Megatron-LM/megatron/core/transformer/moe/moe_layer.py
-@@ -818,6 +818,7 @@
+@@ -821,6 +821,7 @@ class MoELayer(TEPartialCaptureMoEMixin, BaseMoELayer):
                      "CUDA-graph capture; remove moe_router/moe_preprocess from cuda_graph_modules"
                  )
  
@@ -940,7 +940,7 @@ index fbc519b580fd7e27b4a51729dac8424802b7cb4f..164d95dfa65559e27276078956def570
              def megakernel_forward(hidden_states, padding_mask):
                  probs, routing_map = self.route(
                      hidden_states,
-@@ -841,6 +842,7 @@
+@@ -844,6 +845,7 @@ class MoELayer(TEPartialCaptureMoEMixin, BaseMoELayer):
              return output, None
  
          # MoE forward: route -> dispatch -> compute -> combine

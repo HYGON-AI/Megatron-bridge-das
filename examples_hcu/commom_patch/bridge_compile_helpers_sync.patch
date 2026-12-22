@@ -1,5 +1,5 @@
 diff --git a/src/megatron/bridge/training/initialize.py b/src/megatron/bridge/training/initialize.py
-index 3dc264f6d3..c021aa12b0 100644
+index 8919a2b..9b1962e 100644
 --- a/src/megatron/bridge/training/initialize.py
 +++ b/src/megatron/bridge/training/initialize.py
 @@ -147,10 +147,23 @@ def initialize_megatron(
@@ -12,7 +12,7 @@ index 3dc264f6d3..c021aa12b0 100644
 +    # Stage 1: global rank 0 compiles first so multi-node jobs on a shared filesystem
 +    # (e.g. NFS) never race when linking helpers_cpp.so concurrently.
 +    # Stage 2: remaining nodes' local rank 0 run make (no-op on shared FS, compiles on local FS).
-     if torch.distributed.is_initialized():
+     if cfg.dataset is not None and torch.distributed.is_initialized():
 -        if get_local_rank_preinit() == 0:
 +        if torch.distributed.get_rank() == 0:
 +            start_time = time.time()
