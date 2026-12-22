@@ -1,0 +1,81 @@
+diff --git a/src/megatron/bridge/training/utils/flop_utils.py b/src/megatron/bridge/training/utils/flop_utils.py
+index d74aeb7..497b498 100644
+--- a/src/megatron/bridge/training/utils/flop_utils.py
++++ b/src/megatron/bridge/training/utils/flop_utils.py
+@@ -1792,11 +1792,15 @@ def num_floating_point_operations(
+                 mtp_num_layers = parsed.mtp_num_depths if parsed.mtp_pattern else 0
+             else:
+                 mtp_num_layers = 0
+-        padded_vocab_size = calculate_padded_vocab_size(
+-            cfg.model.vocab_size,
+-            cfg.model.make_vocab_size_divisible_by,
+-            cfg.model.tensor_model_parallel_size,
+-            logging_enabled=False,
++        padded_vocab_size = (
++            calculate_padded_vocab_size(
++                cfg.model.vocab_size,
++                cfg.model.make_vocab_size_divisible_by,
++                cfg.model.tensor_model_parallel_size,
++                logging_enabled=False,
++            )
++            if getattr(cfg.model, "should_pad_vocab", True)
++            else cfg.model.vocab_size
+         )
+         num_query_groups = (
+             cfg.model.num_attention_heads if cfg.model.num_query_groups is None else cfg.model.num_query_groups
+@@ -1867,6 +1871,55 @@ def num_floating_point_operations(
+                 llm_flops += (
+                     seqlen_sum * 3 * 2 * mtp_num_layers * (3 * cfg.model.hidden_size + 2 * cfg.model.hidden_size**2)
+                 )
++            num_kda_layers = layer_counts.get(Symbols.KDA, 0)
++            num_dsa_layers = (
++                layer_counts.get(Symbols.DS_ATTENTION, 0)
++                if not dsv4_ratios and getattr(cfg.model, "experimental_attention_variant", None) == "dsa"
++                else 0
++            )
++            if num_kda_layers or num_dsa_layers:
++                model_cfg = getattr(cfg.model, "transformer", None) or cfg.model
++                batch_stats = dict(
++                    total_real_tokens_in_batch=seqlen_sum,
++                    seqlen_squared_sum_in_batch=effective_seqlen_squared_sum,
++                )
++                if num_kda_layers:
++                    from megatron.core.ssm.gated_delta_net.kda import KimiDeltaAttention
++
++                    llm_flops += num_kda_layers * KimiDeltaAttention.estimate_flops(
++                        SimpleNamespace(config=model_cfg), include_backward=True, **batch_stats
++                    )
++                if num_dsa_layers:
++                    from megatron.core.transformer.experimental_attention_variant.dsa import (
++                        dsa_attention_flops,
++                        dsa_indexer_flops,
++                        is_dsa_skip_topk_layer,
++                    )
++
++                    parsed = parse_hybrid_pattern(hybrid_pattern)
++                    freq = getattr(model_cfg, "dsa_indexer_topk_freq", 1) or 1
++                    offset = getattr(model_cfg, "dsa_indexer_skip_topk_offset", 0) or 0
++
++                    def _count_dsa_indexers(syms):
++                        return sum(
++                            not is_dsa_skip_topk_layer(i, offset, freq)
++                            for i, s in enumerate(syms, start=1)
++                            if s == Symbols.DS_ATTENTION
++                        )
++
++                    num_dsa_indexers = _count_dsa_indexers((parsed.main_pattern or "").replace(Symbols.PIPE, ""))
++                    if parsed.mtp_pattern and parsed.mtp_num_depths > 0:
++                        num_dsa_indexers += parsed.mtp_num_depths * _count_dsa_indexers(parsed.mtp_pattern)
++                    llm_flops += 3 * num_dsa_layers * dsa_attention_flops(model_cfg, **batch_stats)
++                    llm_flops += num_dsa_indexers * dsa_indexer_flops(model_cfg, include_backward=True, **batch_stats)
++                if mtp_num_layers and not dsv4_ratios:
++                    streams = (
++                        getattr(model_cfg, "mhc_num_residual_streams", 1)
++                        if getattr(model_cfg, "enable_mhc_connections", False)
++                        else 1
++                    )
++                    h = cfg.model.hidden_size
++                    llm_flops += seqlen_sum * 3 * 2 * mtp_num_layers * ((2 + streams) * h + (1 + streams) * h**2)
+         return llm_flops + _compute_vit_flops()
+     else:
+         # Compute standard Transformer model FLOPs.
