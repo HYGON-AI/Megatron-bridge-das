@@ -88,10 +88,10 @@ index 0000000000000000000000000000000000000000..738f8f46447061e0ae7db12a49e044d6
 +]
 diff --git a/src/megatron/bridge/recipes/qwen_vl/bw1101/qwen38_vl.py b/src/megatron/bridge/recipes/qwen_vl/bw1101/qwen38_vl.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..72b0f91c58114d1b5b6a28e9a5fe3a573b8a0921
+index 0000000000000000000000000000000000000000..c0557aeac11a945e845fc31b8fa4250c91c2f9f8
 --- /dev/null
 +++ b/src/megatron/bridge/recipes/qwen_vl/bw1101/qwen38_vl.py
-@@ -0,0 +1,140 @@
+@@ -0,0 +1,155 @@
 +# Copyright (c) 2026, NVIDIA CORPORATION.  All rights reserved.
 +# Copyright (c) 2026 Hygon Information Technology Co., Ltd.
 +# Modified by Hygon Information Technology Co., Ltd., 2026.
@@ -161,16 +161,16 @@ index 0000000000000000000000000000000000000000..72b0f91c58114d1b5b6a28e9a5fe3a57
 +    # =========================== model config ===========================
 +    cfg.model.tensor_model_parallel_size = 4
 +    cfg.model.pipeline_model_parallel_size = 2
-+    cfg.model.recompute_granularity = "full"
-+    cfg.model.recompute_method = "uniform"
-+    cfg.model.recompute_num_layers = 1
++    cfg.model.recompute_granularity = None
++    cfg.model.recompute_method = None
++    cfg.model.recompute_num_layers = None
 +    cfg.model.recompute_modules = None
 +    cfg.model.vision_recompute_granularity = None
 +    # =========================== model config ===========================
 +
 +    # =========================== train config ===========================
 +    cfg.train.micro_batch_size = 1
-+    cfg.train.global_batch_size = 8
++    cfg.train.global_batch_size = 32
 +    # =========================== train config ===========================
 +
 +    # =========================== ddp config ===========================
@@ -199,9 +199,24 @@ index 0000000000000000000000000000000000000000..72b0f91c58114d1b5b6a28e9a5fe3a57
 +    # =========================== logger config ===========================
 +
 +    # =========================== model config ===========================
++    cfg.model.tensor_model_parallel_size = 4
++    cfg.model.pipeline_model_parallel_size = 2
 +    cfg.model.recompute_granularity = None
++    cfg.model.recompute_method = None
++    cfg.model.recompute_num_layers = None
 +    cfg.model.recompute_modules = None
++    cfg.model.vision_recompute_granularity = None
 +    # =========================== model config ===========================
++
++    # =========================== train config ===========================
++    cfg.train.micro_batch_size = 2
++    cfg.train.global_batch_size = 64
++    # =========================== train config ===========================
++
++    # =========================== ddp config ===========================
++    cfg.ddp.average_in_collective = False
++    cfg.ddp.bucket_size = 40000000
++    # =========================== ddp config ===========================
 +
 +    return cfg
 +
