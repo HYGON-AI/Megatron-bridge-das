@@ -24,6 +24,7 @@ RESET="\033[0m"
 
 # supported recipes
 SUPPORTED_RECIPES=(
+    deepseek_v4_flash_pretrain_512gpu_bw1000_bf16_config
     deepseek_v4_flash_pretrain_16gpu_bw1101_bf16_test_config
     deepseek_v4_flash_pretrain_16gpu_bw1101_bf16_muon_test_config
     deepseek_v4_flash_pretrain_16gpu_bw1101_fp8sc_test_config
@@ -89,15 +90,15 @@ DATA_CONFIG=(
 )
 
 # ===================================== Train Config =====================================
-TRAIN_ITERS=${TRAIN_ITERS:-100}
+TRAIN_ITERS=${TRAIN_ITERS:-10000}
 
 TRAIN_CONFIG=(
     train.train_iters=${TRAIN_ITERS}
     validation.eval_interval=0
     validation.eval_iters=0
     rng.seed=1234
-    scheduler.lr_warmup_iters=$(( TRAIN_ITERS / 10 ))
-    scheduler.lr_decay_iters=${TRAIN_ITERS}
+    scheduler.lr_warmup_iters=2000
+    scheduler.lr_decay_iters=$(( TRAIN_ITERS > 20000 ? TRAIN_ITERS : 20000 ))
     dist.distributed_timeout_minutes=120
 )
 
@@ -109,6 +110,9 @@ OPTIMIZER_CONFIG=(
 # Values are ordered as: TP PP EP ETP CP.
 # Add every new recipe here so its topology is explicit.
 declare -A RECIPE_PARALLEL_CONFIG=(
+    # BW1000 recipes
+    [deepseek_v4_flash_pretrain_512gpu_bw1000_bf16_config]="1 8 16 1 1"
+
     # BW1101 recipes
     [deepseek_v4_flash_pretrain_16gpu_bw1101_bf16_test_config]="1 2 8 1 1"
     [deepseek_v4_flash_pretrain_16gpu_bw1101_bf16_muon_test_config]="1 2 8 1 1"
