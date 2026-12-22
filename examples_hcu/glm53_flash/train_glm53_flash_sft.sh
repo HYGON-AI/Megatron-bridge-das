@@ -158,9 +158,11 @@ CKPT_AND_LOGGING_CONFIG=(
 )
 
 # ===================================== Profiler Config =====================================
+PROFILE_RANKS="[$(seq -s, 0 $(( WORLD_GPUS / PP )) $(( WORLD_GPUS - 1 )))]"
+
 PROFILING_CONFIG=(
     profiling.use_pytorch_profiler=true
-    profiling.profile_ranks=[0]
+    profiling.profile_ranks=${PROFILE_RANKS}
     profiling.profile_step_start=8
     profiling.profile_step_end=9
     profiling.pytorch_profiler_collect_callstack=true

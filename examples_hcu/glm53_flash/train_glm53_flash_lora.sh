@@ -85,7 +85,7 @@ DATA_CONFIG=(
 )
 
 # ===================================== Train Config =====================================
-TRAIN_ITERS=100
+TRAIN_ITERS=${TRAIN_ITERS:-100}
 
 TRAIN_CONFIG=(
     train.train_iters=${TRAIN_ITERS}
@@ -151,9 +151,11 @@ CKPT_AND_LOGGING_CONFIG=(
 )
 
 # ===================================== Profiler Config =====================================
+PROFILE_RANKS="[$(seq -s, 0 $(( WORLD_GPUS / PP )) $(( WORLD_GPUS - 1 )))]"
+
 PROFILING_CONFIG=(
     profiling.use_pytorch_profiler=true
-    profiling.profile_ranks=[0,8,16,24]
+    profiling.profile_ranks=${PROFILE_RANKS}
     profiling.profile_step_start=8
     profiling.profile_step_end=9
     profiling.pytorch_profiler_collect_callstack=true
