@@ -26,6 +26,7 @@ RESET="\033[0m"
 
 # supported recipes
 SUPPORTED_RECIPES=(
+    deepseek_v4_flash_sft_512gpu_bw1000_bf16_config
     deepseek_v4_flash_sft_16gpu_bw1101_bf16_test_config
     deepseek_v4_flash_sft_16gpu_bw1300_bf16_test_config
 )
@@ -98,7 +99,6 @@ TRAIN_CONFIG=(
     scheduler.lr_warmup_iters=$(( TRAIN_ITERS / 10 ))
     scheduler.lr_decay_iters=${TRAIN_ITERS}
     tokenizer.tokenizer_model=${LOCAL_HF_PATH}
-    tokenizer.chat_template_path=${MEGATRON_PATH}/examples_hcu/deepseekv4_flash/dsv4_chat_template.jinja
     dist.distributed_timeout_minutes=120
 )
 
@@ -107,24 +107,27 @@ OPTIMIZER_CONFIG=(
 )
 
 # ===================================== Parallel Config =====================================
-# Values are ordered as: TP PP EP ETP CP.
+# Values are ordered as: TP PP EP ETP CP MOE_FLEX_DISPATCHER_BACKEND MOE_FLEX_DISPATCHER_NUM_SMS.
 # Add every new recipe here so its topology is explicit.
-declare -A RECIPE_PARALLEL_CONFIG=(
+declare -A RECIPE_CONFIG=(
+    # BW1000 recipes
+    [deepseek_v4_flash_sft_512gpu_bw1000_bf16_config]="1 8 16 1 1 deepep 42"
+
     # BW1101 recipes
-    [deepseek_v4_flash_sft_16gpu_bw1101_bf16_test_config]="1 2 8 1 1"
+    [deepseek_v4_flash_sft_16gpu_bw1101_bf16_test_config]="1 2 8 1 1 deepep 24"
 
     # BW1300 recipes
-    [deepseek_v4_flash_sft_16gpu_bw1300_bf16_test_config]="1 2 8 1 1"
+    [deepseek_v4_flash_sft_16gpu_bw1300_bf16_test_config]="1 2 8 1 1 deepep 24"
 )
 
-PARALLEL_VALUES=${RECIPE_PARALLEL_CONFIG[${RECIPE}]:-}
-if [[ -z ${PARALLEL_VALUES} ]]; then
+VALUES=${RECIPE_CONFIG[${RECIPE}]:-}
+if [[ -z ${VALUES} ]]; then
     echo -e "${RED}ERROR: no parallel configuration for ${RECIPE}.${RESET}"
-    echo "Add it to RECIPE_PARALLEL_CONFIG before launching this recipe."
+    echo "Add it to RECIPE_CONFIG before launching this recipe."
     exit 1
 fi
 
-read -r TP PP EP ETP CP <<< "${PARALLEL_VALUES}"
+read -r TP PP EP ETP CP MOE_FLEX_DISPATCHER_BACKEND MOE_FLEX_DISPATCHER_NUM_SMS <<< "${VALUES}"
 
 PARALLEL_CONFIG=(
     model.tensor_model_parallel_size=${TP}
@@ -135,9 +138,6 @@ PARALLEL_CONFIG=(
 )
 
 # ===================================== Model Config =====================================
-MOE_FLEX_DISPATCHER_BACKEND=deepep
-MOE_FLEX_DISPATCHER_NUM_SMS=24
-
 MODEL_CONFIG=(
 )
 
@@ -201,11 +201,19 @@ SAVE_LOG=${SAVE_DIR}/${MODE}_logs/mpi_$(date +%F-%H%M).log
 # Phase 1: HF -> Megatron import (skipped if the base checkpoint already exists)
 # ------------------------------------------------------------------------------
 
-conver_nodes=2
-conver_tp=1
-conver_pp=2
-conver_ep=4
-conver_etp=1
+if [[ ${RECIPE} == *bw1000* ]]; then
+    conver_nodes=4
+    conver_tp=1
+    conver_pp=4
+    conver_ep=8
+    conver_etp=1
+else
+    conver_nodes=2
+    conver_tp=1
+    conver_pp=2
+    conver_ep=4
+    conver_etp=1
+fi
 
 CONVER_ARGS=(
     --executor manual

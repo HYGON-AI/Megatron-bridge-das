@@ -97,7 +97,6 @@ TRAIN_CONFIG=(
     scheduler.lr_warmup_iters=$(( TRAIN_ITERS / 10 ))
     scheduler.lr_decay_iters=${TRAIN_ITERS}
     tokenizer.tokenizer_model=${LOCAL_HF_PATH}
-    tokenizer.chat_template_path=${MEGATRON_PATH}/examples_hcu/deepseekv4_flash/dsv4_chat_template.jinja
     dist.distributed_timeout_minutes=120
 )
 
