@@ -166,7 +166,7 @@ index 0000000..bcb9f45
 +    cfg.model.fine_grained_activation_offloading = False
 +    cfg.model.moe_aux_loss_coeff = 1e-3
 +    cfg.model.moe_flex_dispatcher_backend = "deepep"
-+    cfg.model.moe_flex_dispatcher_num_sms = 24
++    cfg.model.moe_flex_dispatcher_num_sms = 42
 +    if torch.version.hip is not None:
 +        cfg.model.moe_megakernel_backend = None
 +    else:
@@ -267,7 +267,7 @@ index 0000000..bcb9f45
 +    cfg.model.fine_grained_activation_offloading = False
 +    cfg.model.moe_aux_loss_coeff = 1e-3
 +    cfg.model.moe_flex_dispatcher_backend = "deepep"
-+    cfg.model.moe_flex_dispatcher_num_sms = 24
++    cfg.model.moe_flex_dispatcher_num_sms = 42
 +    if torch.version.hip is not None:
 +        cfg.model.moe_megakernel_backend = None
 +    else:
