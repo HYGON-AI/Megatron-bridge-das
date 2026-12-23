@@ -4,6 +4,7 @@
 | Hardware | Recipe | Precision and optimizer |
 |----------|--------|-------------------------|
 | BW1000, 512 GPUs | `deepseek_v4_flash_pretrain_512gpu_bw1000_bf16_config` | BF16 Adam |
+| BW1000, 512 GPUs | `deepseek_v4_flash_sft_512gpu_bw1000_bf16_config` | BF16 Adam |
 | BW1101, 16 GPUs | `deepseek_v4_flash_pretrain_16gpu_bw1101_bf16_test_config` | BF16 Adam |
 | BW1101, 16 GPUs | `deepseek_v4_flash_pretrain_16gpu_bw1101_bf16_muon_test_config` | BF16 Muon |
 | BW1101, 16 GPUs | `deepseek_v4_flash_pretrain_16gpu_bw1101_fp8sc_test_config` | FP8 Adam |
