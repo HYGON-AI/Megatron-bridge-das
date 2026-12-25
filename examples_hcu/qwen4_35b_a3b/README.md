@@ -3,6 +3,7 @@
 ## Supported
 | Hardware | Recipe | Precision and optimizer |
 |----------|--------|-------------------------|
+| BW1000, 64 GPUs | `qwen4_35b_a3b_sft_64gpu_bw1000_bf16_config` | BF16 Adam |
 | BW1101, 16 GPUs | `qwen4_35b_a3b_sft_16gpu_bw1101_bf16_config` | BF16 Adam |
 | BW1300, 16 GPUs | `qwen4_35b_a3b_sft_16gpu_bw1300_bf16_config` | BF16 Adam |
 
