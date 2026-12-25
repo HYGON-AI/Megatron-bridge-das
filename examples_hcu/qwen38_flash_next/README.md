@@ -169,8 +169,8 @@ docker exec -it "your container name" bash
 cd /workspace/Megatron-bridge-das/examples_hcu/qwen38_flash_next
 
 PORT=${PORT:-12345} # Set the SSH port by running /usr/sbin/sshd -p <port> inside the Docker container on each node. For example: /usr/sbin/sshd -p 12345
-export LOCAL_HF_PATH=${LOCAL_HF_PATH:-/path/to/Qwen3.8-Flash-Next}
 DATA_PATH=${DATA_PATH:-/path/to/wikitext2_qwen38_train_text_document}
+export LOCAL_HF_PATH=${LOCAL_HF_PATH:-/path/to/Qwen3.8-Flash-Next}
 LOCAL_CORE_PATH=${LOCAL_CORE_PATH:-/path/to/Qwen3.8-Flash-Next-core-text}
 
 ./train_qwen38_flash_next_pretrain.sh <RECIPE> <MODE> [HOSTFILE] [NODES]
