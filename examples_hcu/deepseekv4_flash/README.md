@@ -1,8 +1,8 @@
 # DeepSeek V4 Flash
 
 ## Supported
-| Task | Hardware | Recipe | Precision and optimizer |
-|:----:|----------|--------|-------------------------|
+| Task | Hardware | Recipe | Precision |
+|:----:|----------|--------|-----------|
 | Pretrain | BW1000, 512 GPUs | `deepseek_v4_flash_pretrain_512gpu_bw1000_bf16_config` | BF16 Adam |
 | SFT | BW1000, 512 GPUs | `deepseek_v4_flash_sft_512gpu_bw1000_bf16_config` | BF16 Adam |
 | Lora | BW1000, 64 GPUs | `deepseek_v4_flash_peft_64gpu_bw1000_bf16_config` | BF16 Adam |
