@@ -2,7 +2,7 @@
 
 ## Supported
 | Task | Hardware | Recipe | Precision and optimizer |
-|------|----------|--------|-------------------------|
+|:----:|----------|--------|-------------------------|
 | Pretrain | BW1000, 256 GPUs | `qwen38_flash_next_text_frozen_ngram_pretrain_256gpu_bw1000_bf16_muon_config` | BF16 Muon |
 | Pretrain | BW1000, 32 GPUs | `qwen38_flash_next_text_frozen_ngram_pretrain_32gpu_bw1000_bf16_muon_test_config` | BF16 Muon |
 | Pretrain | BW1300, 16 GPUs | `qwen38_flash_next_text_frozen_ngram_pretrain_16gpu_bw1300_bf16_muon_test_config` | BF16 Muon |
