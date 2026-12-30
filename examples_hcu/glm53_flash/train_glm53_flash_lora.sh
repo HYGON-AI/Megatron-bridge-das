@@ -103,24 +103,24 @@ OPTIMIZER_CONFIG=(
 )
 
 # ===================================== Parallel Config =====================================
-# Values are ordered as: TP PP EP ETP CP.
+# Values are ordered as: TP PP EP ETP CP MOE_FLEX_DISPATCHER_BACKEND MOE_FLEX_DISPATCHER_NUM_SMS.
 # Add every new recipe here so its topology is explicit.
-declare -A RECIPE_PARALLEL_CONFIG=(
+declare -A RECIPE_CONFIG=(
     # BW1101 recipes
-    [glm53_flash_peft_32gpu_bw1101_bf16_config]="1 4 8 1 1"
+    [glm53_flash_peft_32gpu_bw1101_bf16_config]="1 4 8 1 1 deepep 24"
 
     # BW1300 recipes
-    [glm53_flash_peft_32gpu_bw1300_bf16_config]="1 4 8 1 1"
+    [glm53_flash_peft_32gpu_bw1300_bf16_config]="1 4 8 1 1 deepep 24"
 )
 
-PARALLEL_VALUES=${RECIPE_PARALLEL_CONFIG[${RECIPE}]:-}
-if [[ -z ${PARALLEL_VALUES} ]]; then
+VALUES=${RECIPE_CONFIG[${RECIPE}]:-}
+if [[ -z ${VALUES} ]]; then
     echo -e "${RED}ERROR: no parallel configuration for ${RECIPE}.${RESET}"
-    echo "Add it to RECIPE_PARALLEL_CONFIG before launching this recipe."
+    echo "Add it to RECIPE_CONFIG before launching this recipe."
     exit 1
 fi
 
-read -r TP PP EP ETP CP <<< "${PARALLEL_VALUES}"
+read -r TP PP EP ETP CP MOE_FLEX_DISPATCHER_BACKEND MOE_FLEX_DISPATCHER_NUM_SMS <<< "${VALUES}"
 
 PARALLEL_CONFIG=(
     model.tensor_model_parallel_size=${TP}
@@ -131,9 +131,6 @@ PARALLEL_CONFIG=(
 )
 
 # ===================================== Model Config =====================================
-MOE_FLEX_DISPATCHER_BACKEND=deepep
-MOE_FLEX_DISPATCHER_NUM_SMS=24
-
 MODEL_CONFIG=(
 )
 

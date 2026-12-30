@@ -160,7 +160,7 @@ index 0000000..cb7e271
 +    cfg.model.mhc_norm_eps_inside_sqrt = False
 +    cfg.model.microbatch_group_size_per_vp_stage = 6
 +    cfg.model.moe_flex_dispatcher_backend = "deepep"
-+    cfg.model.moe_flex_dispatcher_num_sms = 24
++    cfg.model.moe_flex_dispatcher_num_sms = 42
 +    if torch.version.hip is not None:
 +        cfg.model.moe_megakernel_backend = None
 +    else:
