@@ -1,0 +1,187 @@
+diff --git a/src/megatron/bridge/recipes/minimax/__init__.py b/src/megatron/bridge/recipes/minimax/__init__.py
+index 3a291bd..be4fe11 100644
+--- a/src/megatron/bridge/recipes/minimax/__init__.py
++++ b/src/megatron/bridge/recipes/minimax/__init__.py
+@@ -12,6 +12,10 @@
+ # See the License for the specific language governing permissions and
+ # limitations under the License.
+ 
++from megatron.bridge.recipes.minimax.bw1000.minimax_m3 import (
++    minimax_m3_pretrain_512gpu_bw1000_bf16_config,
++    minimax_m3_pretrain_16gpu_bw1000_bf16_test_config,
++)
+ from megatron.bridge.recipes.minimax.minimax_m3 import (
+     minimax_m3_pretrain_config,
+     minimax_m3_sft_config,
+@@ -19,6 +23,8 @@ from megatron.bridge.recipes.minimax.minimax_m3 import (
+ 
+ 
+ __all__ = [
++    "minimax_m3_pretrain_512gpu_bw1000_bf16_config",
++    "minimax_m3_pretrain_16gpu_bw1000_bf16_test_config",
+     "minimax_m3_pretrain_config",
+     "minimax_m3_sft_config",
+ ]
+diff --git a/src/megatron/bridge/recipes/minimax/bw1000/__init__.py b/src/megatron/bridge/recipes/minimax/bw1000/__init__.py
+new file mode 100644
+index 0000000..4fc75c8
+--- /dev/null
++++ b/src/megatron/bridge/recipes/minimax/bw1000/__init__.py
+@@ -0,0 +1,27 @@
++# Copyright (c) 2026, NVIDIA CORPORATION.  All rights reserved.
++# Copyright (c) 2026 Hygon Information Technology Co., Ltd.
++# Modified by Hygon Information Technology Co., Ltd., 2026.
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++"""BW1000 MiniMax recipes."""
++
++from megatron.bridge.recipes.minimax.bw1000.minimax_m3 import (
++    minimax_m3_pretrain_512gpu_bw1000_bf16_config,
++    minimax_m3_pretrain_16gpu_bw1000_bf16_test_config,
++)
++
++
++__all__ = [
++    "minimax_m3_pretrain_512gpu_bw1000_bf16_config",
++    "minimax_m3_pretrain_16gpu_bw1000_bf16_test_config",
++]
+diff --git a/src/megatron/bridge/recipes/minimax/bw1000/minimax_m3.py b/src/megatron/bridge/recipes/minimax/bw1000/minimax_m3.py
+new file mode 100644
+index 0000000..b0e7706
+--- /dev/null
++++ b/src/megatron/bridge/recipes/minimax/bw1000/minimax_m3.py
+@@ -0,0 +1,124 @@
++# Copyright (c) 2026, NVIDIA CORPORATION.  All rights reserved.
++# Copyright (c) 2026 Hygon Information Technology Co., Ltd.
++# Modified by Hygon Information Technology Co., Ltd., 2026.
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++"""BW1000 recipes for MiniMax-M3 pretraining."""
++
++from __future__ import annotations
++
++from megatron.bridge.recipes.minimax.h100.minimax_m3 import (
++    minimax_m3_pretrain_256gpu_h100_bf16_config,
++)
++from megatron.bridge.training.config import ConfigContainer
++
++
++def minimax_m3_pretrain_512gpu_bw1000_bf16_config() -> ConfigContainer:
++    """Return the BW1000 512-GPU full-parameter pretraining configuration for MiniMax-M3."""
++    cfg = minimax_m3_pretrain_256gpu_h100_bf16_config()
++
++    # =========================== checkpoint config ===========================
++    cfg.checkpoint.load_optim = False
++    cfg.checkpoint.load_rng = False
++    cfg.checkpoint.save_optim = False
++    cfg.checkpoint.save_rng = False
++    # =========================== checkpoint config ===========================
++
++    # =========================== logger config ===========================
++    cfg.logger.log_interval = 1
++    cfg.logger.log_throughput = True
++    cfg.logger.logging_level = 40
++    # =========================== logger config ===========================
++
++    # =========================== model config ===========================
++    cfg.model.apply_rope_fusion = True
++    cfg.model.batch_p2p_sync = False
++    cfg.model.cross_entropy_fusion_impl = "te"
++    cfg.model.cross_entropy_loss_fusion = True
++    cfg.model.moe_flex_dispatcher_backend = "deepep"
++    cfg.model.moe_flex_dispatcher_num_sms = 42
++    cfg.model.moe_grouped_gemm = True
++    cfg.model.moe_permute_fusion = True
++    cfg.model.moe_permute_fusion_into_hybridep = False
++    cfg.model.moe_router_bias_update_rate = 0.01
++    cfg.model.moe_router_fusion = True
++    cfg.model.moe_shared_expert_overlap = True
++    cfg.model.moe_single_grouped_weight = True
++    cfg.model.moe_token_dispatcher_type = "flex"
++    cfg.model.moe_use_grouped_tensor = True
++    cfg.model.overlap_dispatch_backward_with_experts_wgrad = True
++    cfg.model.recompute_granularity = "selective"
++    cfg.model.recompute_method = None
++    cfg.model.recompute_modules = ["moe"]
++    cfg.model.recompute_num_layers = None
++    cfg.model.use_transformer_engine_op_fuser = True
++    # =========================== model config ===========================
++
++    # =========================== parallel config ===========================
++    cfg.model.tensor_model_parallel_size = 2
++    cfg.model.pipeline_model_parallel_size = 8
++    cfg.model.pipeline_model_parallel_layout = "Et*9|t*8|t*8|t*8|t*7|t*7|t*7|t*6L"
++    cfg.model.expert_model_parallel_size = 32
++    cfg.model.expert_tensor_parallel_size = 1
++    cfg.model.context_parallel_size = 1
++    # =========================== parallel config ===========================
++
++    # =========================== train config ===========================
++    cfg.ddp.overlap_param_gather = False
++    cfg.train.empty_unused_memory_level = 1
++    cfg.train.global_batch_size = 1024
++    cfg.train.manual_gc_interval = 500
++    cfg.train.micro_batch_size = 1
++    # =========================== train config ===========================
++
++    cfg.env_vars.pop("TORCH_NCCL_AVOID_RECORD_STREAMS", None)
++    cfg.env_vars = {
++        **cfg.env_vars,
++        "NVTE_FLASH_ATTN_V4": 0,
++        "NVTE_GROUPED_LINEAR_SINGLE_PARAM": 1,
++    }
++    return cfg
++
++
++def minimax_m3_pretrain_16gpu_bw1000_bf16_test_config() -> ConfigContainer:
++    """Return the BW1000 16-GPU pretraining test configuration for MiniMax-M3."""
++    cfg = minimax_m3_pretrain_512gpu_bw1000_bf16_config()
++
++    # =========================== parallel config ===========================
++    cfg.model.tensor_model_parallel_size = 2
++    cfg.model.pipeline_model_parallel_size = 1
++    cfg.model.pipeline_model_parallel_layout = None
++    cfg.model.expert_model_parallel_size = 16
++    cfg.model.expert_tensor_parallel_size = 1
++    cfg.model.context_parallel_size = 1
++    # =========================== parallel config ===========================
++
++    # =========================== train config ===========================
++    cfg.train.global_batch_size = 32
++    cfg.train.micro_batch_size = 1
++    # =========================== train config ===========================
++
++    # =========================== test config ===========================
++    cfg.model.num_layers = 6
++    cfg.model.moe_layer_freq = cfg.model.moe_layer_freq[: cfg.model.num_layers]
++    cfg.model.recompute_granularity = None
++    cfg.model.recompute_modules = None
++    # =========================== test config ===========================
++
++    return cfg
++
++
++__all__ = [
++    "minimax_m3_pretrain_512gpu_bw1000_bf16_config",
++    "minimax_m3_pretrain_16gpu_bw1000_bf16_test_config",
++]
