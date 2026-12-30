@@ -1,86 +1,49 @@
-diff --git a/scripts/training/run_recipe.py b/scripts/training/run_recipe.py
---- a/scripts/training/run_recipe.py
-+++ b/scripts/training/run_recipe.py
-@@ -270,6 +270,20 @@
-     checkpointing.add_argument("--load_dir", metavar="PATH", help="Set checkpoint.load.")
-     checkpointing.add_argument("--save_interval", type=int, metavar="STEPS", help="Set checkpoint.save_interval.")
+diff --git a/src/megatron/bridge/models/transformer_config.py b/src/megatron/bridge/models/transformer_config.py
+--- a/src/megatron/bridge/models/transformer_config.py
++++ b/src/megatron/bridge/models/transformer_config.py
+@@ -206,6 +206,17 @@
  
-+    ultraep = parser.add_argument_group("UltraEP")
-+    ultraep.add_argument("--moe-enable-ultraep", action="store_true")
-+    ultraep.add_argument("--moe-num-redundant-experts-per-rank", type=int, default=0)
-+    ultraep.add_argument("--moe-ultraep-autotune", action="store_true")
-+    ultraep.add_argument("--moe-ultraep-adaptive", action="store_true", help="Switch paths between training steps")
-+    for name, kind in (
-+        ("check-interval", int),
-+        ("samples", int),
-+        ("max-samples", int),
-+        ("min-speedup", float),
-+        ("max-calibration-steps", int),
-+    ):
-+        ultraep.add_argument(f"--moe-ultraep-adaptive-{name}", type=kind, default=argparse.SUPPRESS)
+     _NO_COPY_KEYS = {"_pg_collection"}
+ 
++    # UltraEP is opt-in. Adaptive settings are ignored while it is disabled.
++    moe_enable_ultraep: bool = False
++    moe_num_redundant_experts_per_rank: int = 0
++    moe_ultraep_autotune: bool = False
++    moe_ultraep_adaptive: bool = False
++    moe_ultraep_adaptive_check_interval: int = 4
++    moe_ultraep_adaptive_samples: int = 3
++    moe_ultraep_adaptive_max_samples: int = 5
++    moe_ultraep_adaptive_min_speedup: float = 0.01
++    moe_ultraep_adaptive_max_calibration_steps: int = 48
 +
-     runtime = parser.add_argument_group("Runtime")
-     runtime.add_argument("--dry-run", "--dry_run", action="store_true", dest="dryrun")
-     runtime.add_argument("--deterministic", action="store_true")
-@@ -520,6 +534,10 @@
-     trailing_overrides = _collect_overrides(parser, unknown)
-     cli_overrides = [*_common_config_overrides(args), *trailing_overrides]
-     _infer_mode(args)
-+    if args.moe_enable_ultraep and args.moe_num_redundant_experts_per_rank <= 0:
-+        parser.error("--moe-num-redundant-experts-per-rank must be positive when UltraEP is enabled")
-+    if args.moe_ultraep_autotune and not args.moe_enable_ultraep:
-+        parser.error("--moe-ultraep-autotune requires --moe-enable-ultraep")
-     return args, cli_overrides
- 
- 
-@@ -578,6 +596,19 @@
-             canonical_global_batch_size=benchmark_canonical_global_batch_size,
-             world_size=benchmark_world_size,
-         )
-+    callbacks = None
-+    if args.moe_enable_ultraep:
-+        from megatron.bridge.training.ultraep import UltraEPCallback
-+        from megatron.bridge.training.ultraep_adaptive import AdaptiveConfig
-+
-+        callbacks = [
-+            UltraEPCallback(
-+                recipe,
-+                args.moe_num_redundant_experts_per_rank,
-+                autotune=args.moe_ultraep_autotune,
-+                policy=AdaptiveConfig.from_args(args) if args.moe_ultraep_adaptive else None,
-+            )
-+        ]
-     configuration_mode = _train_mode(args.mode)
-     if benchmark_metadata is not None or _requires_recipe_environment_bootstrap(recipe):
-         recipe = bootstrap_recipe_environment(
-@@ -613,6 +644,7 @@
-         dryrun=args.dryrun,
-         dryrun_world_size=benchmark_world_size,
-         dump_environment=args.dump_env,
-+        callbacks=callbacks,
-     )
- 
- 
+     # Generalized tensor-parallel metadata was added after the frozen MCore dev pin.
+     # Keep it on the Bridge wrapper so one configuration remains usable with both pins.
+     tensor_parallel_num_weight_shards: int | None = None
 diff --git a/scripts/training/recipe_runner.py b/scripts/training/recipe_runner.py
 --- a/scripts/training/recipe_runner.py
 +++ b/scripts/training/recipe_runner.py
-@@ -514,6 +514,7 @@
-     save_config_filepath: str | None = None,
-     dryrun_world_size: int | None = None,
-     dump_environment: bool = False,
-+    callbacks: list | None = None,
- ) -> bool:
-     """Run or dry-run a ConfigContainer with the selected training function.
+@@ -523,6 +523,15 @@
+     if dump_environment:
+         dump_env_rank0()
  
-@@ -548,7 +549,10 @@
++    model = getattr(config, "model", None)
++    train_kwargs = {}
++    if getattr(model, "moe_enable_ultraep", False):
++        from megatron.bridge.training.ultraep import UltraEPCallback
++
++        train_kwargs["callbacks"] = [UltraEPCallback(config)]
++    elif getattr(model, "moe_ultraep_autotune", False):
++        raise ValueError("model.moe_ultraep_autotune=true requires model.moe_enable_ultraep=true")
++
+     if dryrun:
+         if dryrun_world_size is not None:
+             from megatron.bridge.training.config import runtime_config_update
+@@ -548,7 +557,7 @@
          config.print_yaml()
  
      train_func = _load_train_function(mode)
 -    train_func(config=config, forward_step_func=step_func)
-+    if callbacks:
-+        train_func(config=config, forward_step_func=step_func, callbacks=callbacks)
-+    else:
-+        train_func(config=config, forward_step_func=step_func)
++    train_func(config=config, forward_step_func=step_func, **train_kwargs)
  
      _destroy_process_group()
  
@@ -420,10 +383,10 @@ new file mode 100644
 +class UltraEPCallback(Callback):
 +    """Bind UltraEP to this training run without patching global MCore classes."""
 +
-+    def __init__(
-+        self, config: ConfigContainer, replicas: int, *, autotune: bool, policy: AdaptiveConfig | None = None
-+    ) -> None:
++    def __init__(self, config: ConfigContainer) -> None:
 +        model = config.model
++        if model.moe_num_redundant_experts_per_rank <= 0:
++            raise ValueError("model.moe_num_redundant_experts_per_rank must be positive when UltraEP is enabled")
 +        # Set the precision policy before Bridge builds DDP and its gradient buffers.
 +        if not config.mixed_precision.grad_reduce_in_fp32 or not config.ddp.grad_reduce_in_fp32:
 +            logger.info("UltraEP enables FP32 gradient accumulation and reduction")
@@ -443,13 +406,13 @@ new file mode 100644
 +            raise ValueError("HCU UltraEP requires eager execution without CUDA graphs")
 +        if model.moe_megakernel_backend not in (None, "mega_moe"):
 +            raise ValueError("UltraEP supports native experts or MegaMoE")
-+        self.policy = policy
++        self.policy = AdaptiveConfig.from_model(model) if model.moe_ultraep_adaptive else None
 +        self.megamoe = model.moe_megakernel_backend == "mega_moe"
 +        if self.megamoe and (model.moe_megakernel_backend_config or {}).get("precision", "bf16") != "bf16":
 +            raise ValueError("UltraEP with MegaMoE requires BF16 experts")
 +        self.coordinators = []
-+        self.replicas = replicas
-+        self.autotune = autotune
++        self.replicas = model.moe_num_redundant_experts_per_rank
++        self.autotune = model.moe_ultraep_autotune
 +        self.manager = None
 +        self.resume_after_eval = False
 +        self.iteration = 0
@@ -682,7 +645,7 @@ diff --git a/src/megatron/bridge/training/ultraep_adaptive.py b/src/megatron/bri
 new file mode 100644
 --- /dev/null
 +++ b/src/megatron/bridge/training/ultraep_adaptive.py
-@@ -0,0 +1,362 @@
+@@ -0,0 +1,363 @@
 +# Copyright (c) 2026, NVIDIA CORPORATION. All rights reserved.
 +# Copyright (c) 2026 Hygon Information Technology Co., Ltd.
 +# SPDX-License-Identifier: Apache-2.0
@@ -709,13 +672,14 @@ new file mode 100644
 +    check_interval: int = 4
 +
 +    @classmethod
-+    def from_args(cls, args):
++    def from_model(cls, model) -> "AdaptiveConfig":
++        """Read the resolved Bridge model settings."""
 +        return cls(
-+            samples=getattr(args, "moe_ultraep_adaptive_samples", 3),
-+            max_samples=getattr(args, "moe_ultraep_adaptive_max_samples", 5),
-+            min_speedup=getattr(args, "moe_ultraep_adaptive_min_speedup", 0.01),
-+            max_calibration_steps=getattr(args, "moe_ultraep_adaptive_max_calibration_steps", 48),
-+            check_interval=getattr(args, "moe_ultraep_adaptive_check_interval", 4),
++            samples=model.moe_ultraep_adaptive_samples,
++            max_samples=model.moe_ultraep_adaptive_max_samples,
++            min_speedup=model.moe_ultraep_adaptive_min_speedup,
++            max_calibration_steps=model.moe_ultraep_adaptive_max_calibration_steps,
++            check_interval=model.moe_ultraep_adaptive_check_interval,
 +        )
 +
 +    def __post_init__(self):
