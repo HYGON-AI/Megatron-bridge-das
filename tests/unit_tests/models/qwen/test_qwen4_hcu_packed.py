@@ -1,5 +1,7 @@
 """CPU checks for the Qwen4 packed training example."""
 
+import json
+import os
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -66,7 +68,10 @@ def test_sparse_tail_forward_backward(length: int) -> None:
     actual = layout.mixed(q, k, v, selection, True)
     torch.testing.assert_close(actual, expected)
     grad = torch.randn(actual.shape, dtype=actual.dtype, generator=generator)
-    torch.testing.assert_close(torch.autograd.grad(actual, inputs, grad), torch.autograd.grad(expected, inputs, grad))
+    torch.testing.assert_close(
+        torch.autograd.grad(actual, inputs, grad),
+        torch.autograd.grad(expected, inputs, grad),
+    )
 
 
 @pytest.mark.unit
@@ -88,3 +93,47 @@ def test_read_rows_rejects_supervised_padding(tmp_path: Path) -> None:
     torch.save([row, row], path)
     with pytest.raises(ValueError, match="padding"):
         _read_rows(path, steps=1, vocab=6)
+
+
+@pytest.mark.unit
+def test_training_modes() -> None:
+    from examples_hcu.qwen4_35b_a3b.train_packed import _parse_args
+
+    args = ["--data", "data", "--steps", "12", "--model", "model"]
+    baseline = _parse_args([*args, "--mode", "baseline"])
+    optimized = _parse_args([*args, "--mode", "optimized"])
+    assert not baseline.merge and not baseline.inverse_routing
+    assert optimized.merge and optimized.inverse_routing
+    assert baseline.lr == optimized.lr
+    for flag in ("--merge", "--inverse-routing"):
+        with pytest.raises(SystemExit):
+            _parse_args([*args, "--mode", "baseline", flag])
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("legacy", [False, True])
+def test_checkpoint_override(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, legacy: bool) -> None:
+    from examples_hcu.qwen4_35b_a3b.train_packed import _model_path
+
+    monkeypatch.setenv("LOCAL_HF_PATH", "other-model")
+    config: dict[str, object] = {
+        "model_type": "qwen4_moe" if legacy else "qwen4_exp",
+        "text_config": {},
+        "vision_config": {},
+    }
+    (tmp_path / "config.json").write_text(json.dumps(config))
+    weight = tmp_path / "model.safetensors"
+    weight.touch()
+    with (
+        pytest.raises(RuntimeError, match="load failed"),
+        _model_path(tmp_path) as path,
+    ):
+        assert "LOCAL_HF_PATH" not in os.environ
+        assert (path != tmp_path) == legacy
+        assert json.loads((path / "config.json").read_text())["model_type"] == "qwen4_exp"
+        assert (path / weight.name).samefile(weight)
+        raise RuntimeError("load failed")
+    assert os.environ["LOCAL_HF_PATH"] == "other-model"
+    assert json.loads((tmp_path / "config.json").read_text()) == config
+    if legacy:
+        assert not path.exists()

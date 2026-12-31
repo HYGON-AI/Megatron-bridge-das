@@ -1,8 +1,25 @@
 #!/bin/bash
 
 set -euo pipefail
-CURRENT_DIR=$( cd $( dirname $0 ) && pwd )
-MEGATRON_PATH=$( dirname $( dirname ${CURRENT_DIR}))
+CURRENT_DIR=$(cd "$(dirname "$0")" && pwd)
+MEGATRON_PATH=$(dirname "$(dirname "$CURRENT_DIR")")
+
+# Packed text uses one torchrun per node, without the VL recipe or its patches.
+if [[ ${1:-} == packed ]]; then
+    case ${2:-} in
+        baseline|optimized) mode=$2 ;;
+        *) echo "Usage: $0 packed {baseline|optimized} --model DIR --data DIR --steps N" >&2; exit 2 ;;
+    esac
+    shift 2
+    [[ ${NODE_RANK:-} =~ ^[01]$ ]] || { echo "Set NODE_RANK to 0 or 1" >&2; exit 2; }
+    export PYTHONPATH="$MEGATRON_PATH/src:${MCORE_PATH:-$MEGATRON_PATH/3rdparty/Megatron-LM}:${PYTHONPATH:-}"
+    exec uv run python -u -m torch.distributed.run \
+        --nnodes=2 --nproc_per_node=8 --node_rank="$NODE_RANK" \
+        --master_addr="${MASTER_ADDR:?Set MASTER_ADDR to the address of node 0}" \
+        --master_port="${MASTER_PORT:-29501}" \
+        "$CURRENT_DIR/train_packed.py" "$@" --mode "$mode"
+fi
+
 BRIDGE_ENV_SCRIPT="${BRIDGE_ENV_SCRIPT:-${MEGATRON_PATH}/examples_hcu/env.sh}" # cluster env script (NCCL/IB vars, PYTHONPATH, HCU recipe registration); override with --env BRIDGE_ENV_SCRIPT=<path>
 
 # default env
@@ -38,6 +55,7 @@ if [[ -z ${RECIPE} ]]; then
     echo ""
     echo "Usage: $0 <RECIPE> <MODE> [HOSTFILE] [NODES]"
     echo "  MODE: dryrun | sft"
+    echo "  $0 packed {baseline|optimized} --model DIR --data DIR --steps N"
     exit 1
 fi
 
