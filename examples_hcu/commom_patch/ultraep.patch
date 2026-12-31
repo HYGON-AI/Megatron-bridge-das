@@ -51,7 +51,7 @@ diff --git a/src/megatron/bridge/training/ultraep.py b/src/megatron/bridge/train
 new file mode 100644
 --- /dev/null
 +++ b/src/megatron/bridge/training/ultraep.py
-@@ -0,0 +1,589 @@
+@@ -0,0 +1,615 @@
 +# Copyright (c) 2026, NVIDIA CORPORATION. All rights reserved.
 +# Copyright (c) 2026 Hygon Information Technology Co., Ltd.
 +# SPDX-License-Identifier: Apache-2.0
@@ -224,6 +224,31 @@ new file mode 100644
 +    grad_events = {}
 +    pending_ready = {}
 +
++    # The same MoE layer can have multiple outstanding microbatches.
++    # Replay already restores replica weights. Delayed expert Wgrad remains
++    # scheduled by MCore after Dgrad, on its existing stream.
++    restore_events = {}
++
++    def restore(index):
++        restore_events[index] = sync.weight_sync(index, async_finish=True)
++
++    def wait_for_replica(index):
++        restore_events.pop(index).current_stream_wait()
++
++    if not layer.moe_layer_recompute:
++        combine_preprocess = layer.token_dispatcher.combine_preprocess
++
++        @wraps(combine_preprocess)
++        def prepare_combine(expert_output, *args, **kwargs):
++            index = slot
++            if torch.is_grad_enabled() and expert_output.requires_grad:
++                # This gradient arrives after combine backward and unpermutation,
++                # immediately before the experts' first Dgrad reads the weights.
++                expert_output.register_hook(lambda grad: wait_for_replica(index))
++            return combine_preprocess(expert_output, *args, **kwargs)
++
++        layer.token_dispatcher.combine_preprocess = prepare_combine
++
 +    def defer_ready(index):
 +        # Arm on backward, not forward. Several microbatches can be in flight,
 +        # and a checkpointed forward may run once without a backward.
@@ -261,7 +286,7 @@ new file mode 100644
 +            output, bias = forward(hidden_states, *args, **kwargs)
 +            # Selective replay already restores this layer's replica weights.
 +            if not layer.moe_layer_recompute:
-+                output = _OnBackward.apply(output, lambda: sync.weight_sync(index))
++                output = _OnBackward.apply(output, lambda: restore(index))
 +            return output, bias
 +
 +        return run
@@ -319,6 +344,7 @@ new file mode 100644
 +            yield linear, "num_gemms", linear.num_gemms
 +            yield linear, "num_virtual_experts", linear.num_virtual_experts
 +        dispatcher = layer.token_dispatcher
++        yield dispatcher, "combine_preprocess", dispatcher.combine_preprocess
 +        yield dispatcher, "num_local_experts", dispatcher.num_local_experts
 +        yield dispatcher, "local_expert_indices", dispatcher.local_expert_indices
 +        if isinstance(dispatcher, MoEAlltoAllTokenDispatcher):
