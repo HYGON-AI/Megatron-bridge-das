@@ -40,9 +40,9 @@ index d51eccc..d770c7f 100644
      deepseek_v4_pro_pretrain_32gpu_gb300_fp8mx_config,
  )
 +from .bw1000.deepseek_v4 import (
-+    deepseek_v4_flash_peft_64gpu_bw1000_bf16_config,
 +    deepseek_v4_flash_pretrain_512gpu_bw1000_bf16_config,
 +    deepseek_v4_flash_sft_512gpu_bw1000_bf16_config,
++    deepseek_v4_flash_peft_64gpu_bw1000_bf16_config,
 +)
 +from .bw1101.deepseek_v4 import (
 +    deepseek_v4_flash_pretrain_16gpu_bw1101_bf16_test_config,
@@ -64,9 +64,9 @@ index d51eccc..d770c7f 100644
      # DeepSeek V4
      "deepseek_v4_flash_peft_openmath_thinking_packed_config",
      "deepseek_v4_flash_peft_openmath_thinking_packed_gb200_config",
-+    "deepseek_v4_flash_peft_64gpu_bw1000_bf16_config",
 +    "deepseek_v4_flash_pretrain_512gpu_bw1000_bf16_config",
 +    "deepseek_v4_flash_sft_512gpu_bw1000_bf16_config",
++    "deepseek_v4_flash_peft_64gpu_bw1000_bf16_config",
 +    "deepseek_v4_flash_pretrain_16gpu_bw1101_bf16_test_config",
 +    "deepseek_v4_flash_pretrain_16gpu_bw1101_bf16_muon_test_config",
 +    "deepseek_v4_flash_pretrain_16gpu_bw1101_fp8sc_test_config",
@@ -103,16 +103,16 @@ index 0000000..e5c4b14
 +
 +
 +__all__ = [
-+    "deepseek_v4_flash_peft_64gpu_bw1000_bf16_config",
 +    "deepseek_v4_flash_pretrain_512gpu_bw1000_bf16_config",
 +    "deepseek_v4_flash_sft_512gpu_bw1000_bf16_config",
++    "deepseek_v4_flash_peft_64gpu_bw1000_bf16_config",
 +]
 diff --git a/src/megatron/bridge/recipes/deepseek/bw1000/deepseek_v4.py b/src/megatron/bridge/recipes/deepseek/bw1000/deepseek_v4.py
 new file mode 100644
-index 0000000..362b526
+index 0000000..56eaf14
 --- /dev/null
 +++ b/src/megatron/bridge/recipes/deepseek/bw1000/deepseek_v4.py
-@@ -0,0 +1,339 @@
+@@ -0,0 +1,340 @@
 +# Copyright (c) 2026, NVIDIA CORPORATION.  All rights reserved.
 +# Copyright (c) 2026 Hygon Information Technology Co., Ltd.
 +# Modified by Hygon Information Technology Co., Ltd., 2026.
@@ -410,7 +410,7 @@ index 0000000..362b526
 +    cfg.model.context_parallel_size = 2
 +    set_deepseek_v4_pipeline_model_parallel_layout(
 +        cfg.model,
-+        logical_layers_per_stage=[11, 11, 11, 10],
++        logical_layers_per_stage=[10, 11, 12, 10],
 +    )
 +    # =========================== parallel config ===========================
 +
@@ -432,6 +432,7 @@ index 0000000..362b526
 +    cfg.rerun_state_machine.check_for_nan_in_loss = False
 +    cfg.rng.te_rng_tracker = True
 +    cfg.tokenizer.use_tokenizer_vocab_size = False
++    cfg.train.empty_unused_memory_level = 1
 +    cfg.train.global_batch_size = 128
 +    cfg.train.manual_gc = True
 +    cfg.train.manual_gc_interval = 500
@@ -448,9 +449,9 @@ index 0000000..362b526
 +
 +
 +__all__ = [
-+    "deepseek_v4_flash_peft_64gpu_bw1000_bf16_config",
 +    "deepseek_v4_flash_pretrain_512gpu_bw1000_bf16_config",
 +    "deepseek_v4_flash_sft_512gpu_bw1000_bf16_config",
++    "deepseek_v4_flash_peft_64gpu_bw1000_bf16_config",
 +]
 diff --git a/src/megatron/bridge/recipes/deepseek/bw1101/__init__.py b/src/megatron/bridge/recipes/deepseek/bw1101/__init__.py
 new file mode 100644
