@@ -1,5 +1,5 @@
 diff --git a/3rdparty/Megatron-LM/megatron/core/transformer/moe/megakernel/factory.py b/3rdparty/Megatron-LM/megatron/core/transformer/moe/megakernel/factory.py
-index 27cc607..63a73e9 100644
+index e3a2184..f75c7a9 100644
 --- a/3rdparty/Megatron-LM/megatron/core/transformer/moe/megakernel/factory.py
 +++ b/3rdparty/Megatron-LM/megatron/core/transformer/moe/megakernel/factory.py
 @@ -29,6 +29,16 @@ def build_megakernel_backend(
@@ -16,24 +16,24 @@ index 27cc607..63a73e9 100644
 +            shared_experts=shared_experts,
 +            num_local_experts=num_local_experts,
 +        )
-     if backend == "mok":
-         from megatron.core.transformer.moe.megakernel.mok.backend import MoKMegakernel
+     if backend == "te":
+         from megatron.core.transformer.moe.megakernel.te_fused_moe_op.backend import TEFusedMoEOp
  
-@@ -45,7 +55,7 @@ def build_megakernel_backend(
+@@ -55,7 +65,7 @@ def build_megakernel_backend(
  def prepare_megakernel_shared_expert_config(config: TransformerConfig) -> TransformerConfig:
      """Return the config used to construct backend-compatible shared experts."""
      backend = config.moe_megakernel_backend
--    if backend is None:
-+    if backend in (None, "mega_moe"):
+-    if backend in (None, "te"):
++    if backend in (None, "te", "mega_moe"):
          return config
      if backend == "mok":
          from megatron.core.transformer.moe.megakernel.mok.weights import (
-@@ -59,7 +69,7 @@ def prepare_megakernel_shared_expert_config(config: TransformerConfig) -> Transf
+@@ -69,7 +79,7 @@ def prepare_megakernel_shared_expert_config(config: TransformerConfig) -> Transf
  def megakernel_shared_expert_init_context(config: TransformerConfig):
      """Return the backend-specific context used to construct shared experts."""
      backend = config.moe_megakernel_backend
--    if backend is None:
-+    if backend in (None, "mega_moe"):
+-    if backend in (None, "te"):
++    if backend in (None, "te", "mega_moe"):
          return nullcontext()
      if backend == "mok":
          from megatron.core.fp8_utils import get_fp8_disabled_context
@@ -268,10 +268,10 @@ index 0000000..8298b9c
 +            )
 +        return state
 diff --git a/3rdparty/Megatron-LM/megatron/core/transformer/moe/moe_layer.py b/3rdparty/Megatron-LM/megatron/core/transformer/moe/moe_layer.py
-index fbc519b..74aa4bf 100644
+index f5a461b..65a23ef 100644
 --- a/3rdparty/Megatron-LM/megatron/core/transformer/moe/moe_layer.py
 +++ b/3rdparty/Megatron-LM/megatron/core/transformer/moe/moe_layer.py
-@@ -415,12 +415,17 @@ class MoELayer(TEPartialCaptureMoEMixin, BaseMoELayer):
+@@ -418,12 +418,17 @@ class MoELayer(TEPartialCaptureMoEMixin, BaseMoELayer):
                  )
  
          # Initialize experts
@@ -296,33 +296,33 @@ index fbc519b..74aa4bf 100644
          comm_manager = getattr(self.token_dispatcher, "_comm_manager", None)
          if isinstance(comm_manager, VirtualExpertLoadBalancer):
 diff --git a/3rdparty/Megatron-LM/megatron/core/transformer/transformer_config.py b/3rdparty/Megatron-LM/megatron/core/transformer/transformer_config.py
-index 093dd73..2ea6da1 100644
+index d067af1..ca21a33 100644
 --- a/3rdparty/Megatron-LM/megatron/core/transformer/transformer_config.py
 +++ b/3rdparty/Megatron-LM/megatron/core/transformer/transformer_config.py
-@@ -974,7 +974,7 @@ class TransformerConfig(ModelParallelConfig):
+@@ -976,7 +976,7 @@ class TransformerConfig(ModelParallelConfig):
  
      moe_megakernel_backend: Optional[str] = None
      """Optional backend that replaces MoE dispatch, expert computation, and combine.
--    Supported values: None and "mok". When set, the megakernel owns dispatch/combine;
-+    Supported values: None, "mok", and "mega_moe". When set, the megakernel owns dispatch/combine;
+-    Supported values: None, "mok", and "te". The "te" backend composes NCCL EP dispatch,
++    Supported values: None, "mok", "te", and "mega_moe". The "te" backend composes NCCL EP dispatch,
+     grouped MLP, and combine in one Transformer Engine Sequential. When set, the backend owns
+     dispatch/combine;
      moe_token_dispatcher_type and moe_flex_dispatcher_backend do not select its transport.
-     """
- 
-@@ -3007,9 +3007,9 @@ class TransformerConfig(ModelParallelConfig):
+@@ -3150,9 +3150,9 @@ class TransformerConfig(ModelParallelConfig):
                      f"moe_shared_expert_overlap only works with alltoall or flex token dispatcher."
                  )
  
--        if self.moe_megakernel_backend not in (None, "mok"):
-+        if self.moe_megakernel_backend not in (None, "mok", "mega_moe"):
+-        if self.moe_megakernel_backend not in (None, "mok", "te"):
++        if self.moe_megakernel_backend not in (None, "mok", "te", "mega_moe"):
              raise ValueError(
--                "moe_megakernel_backend must be None or 'mok', got "
-+                "moe_megakernel_backend must be None, 'mok', or 'mega_moe', got "
+-                "moe_megakernel_backend must be None, 'mok', or 'te', got "
++                "moe_megakernel_backend must be None, 'mok', 'te', or 'mega_moe', got "
                  f"{self.moe_megakernel_backend!r}"
              )
          if self.moe_megakernel_backend is None and self.moe_megakernel_backend_config:
-@@ -3017,6 +3017,41 @@ class TransformerConfig(ModelParallelConfig):
-                 "moe_megakernel_backend_config requires moe_megakernel_backend to be set"
-             )
+@@ -3163,6 +3163,41 @@ class TransformerConfig(ModelParallelConfig):
+         if self.moe_megakernel_backend == "te":
+             self._validate_te_fused_moe_op()
  
 +        if self.moe_megakernel_backend == "mega_moe":
 +            options = self.moe_megakernel_backend_config or {}
@@ -405,10 +405,10 @@ index 7b4efcf..7d66b25 100644
                      continue
  
 diff --git a/src/megatron/bridge/training/config.py b/src/megatron/bridge/training/config.py
-index 1c1d3bd..e410fc6 100644
+index a79d5c3..806ae3d 100644
 --- a/src/megatron/bridge/training/config.py
 +++ b/src/megatron/bridge/training/config.py
-@@ -2479,6 +2479,18 @@ def runtime_config_update(cfg: ConfigContainer) -> None:
+@@ -2487,6 +2487,18 @@ def runtime_config_update(cfg: ConfigContainer) -> None:
          cfg.comm_overlap.finalize()
          cfg.comm_overlap.setup(cfg.model, cfg.optimizer, cfg.ddp)
  
@@ -428,10 +428,10 @@ index 1c1d3bd..e410fc6 100644
      # have replaced inherited recipe settings, and before model construction.
      cfg.validate()
 diff --git a/src/megatron/bridge/training/train.py b/src/megatron/bridge/training/train.py
-index 6e2783b..bcf5296 100644
+index da42e22..ed1906a 100644
 --- a/src/megatron/bridge/training/train.py
 +++ b/src/megatron/bridge/training/train.py
-@@ -1030,6 +1030,17 @@ def train_step(
+@@ -1049,6 +1049,17 @@ def train_step(
      timers("optimizer", log_level=1).start(barrier=optim_config.barrier_with_L1_time)
      update_successful, grad_norm, num_zeros_in_grad = optimizer.step()
  

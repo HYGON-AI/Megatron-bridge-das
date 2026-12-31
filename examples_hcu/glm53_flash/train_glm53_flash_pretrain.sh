@@ -23,6 +23,7 @@ RESET="\033[0m"
 
 # supported recipes
 SUPPORTED_RECIPES=(
+    glm53_flash_pretrain_384gpu_bw1000_bf16_config
     glm53_flash_pretrain_16gpu_bw1101_bf16_test_config
     glm53_flash_pretrain_16gpu_bw1300_bf16_test_config
 )
@@ -84,7 +85,7 @@ DATA_CONFIG=(
 )
 
 # ===================================== Train Config =====================================
-TRAIN_ITERS=100
+TRAIN_ITERS=${TRAIN_ITERS:-100}
 
 TRAIN_CONFIG=(
     train.train_iters=${TRAIN_ITERS}
@@ -105,24 +106,27 @@ OPTIMIZER_CONFIG=(
 )
 
 # ===================================== Parallel Config =====================================
-# Values are ordered as: TP PP EP ETP CP.
+# Values are ordered as: TP PP EP ETP CP MOE_FLEX_DISPATCHER_BACKEND MOE_FLEX_DISPATCHER_NUM_SMS.
 # Add every new recipe here so its topology is explicit.
-declare -A RECIPE_PARALLEL_CONFIG=(
+declare -A RECIPE_CONFIG=(
+    # BW1000 recipes
+    [glm53_flash_pretrain_384gpu_bw1000_bf16_config]="4 6 32 1 1 deepep 42"
+
     # BW1101 recipes
-    [glm53_flash_pretrain_16gpu_bw1101_bf16_test_config]="1 1 16 1 1"
+    [glm53_flash_pretrain_16gpu_bw1101_bf16_test_config]="1 1 16 1 1 deepep 24"
 
     # BW1300 recipes
-    [glm53_flash_pretrain_16gpu_bw1300_bf16_test_config]="1 1 16 1 1"
+    [glm53_flash_pretrain_16gpu_bw1300_bf16_test_config]="1 1 16 1 1 deepep 24"
 )
 
-PARALLEL_VALUES=${RECIPE_PARALLEL_CONFIG[${RECIPE}]:-}
-if [[ -z ${PARALLEL_VALUES} ]]; then
+VALUES=${RECIPE_CONFIG[${RECIPE}]:-}
+if [[ -z ${VALUES} ]]; then
     echo -e "${RED}ERROR: no parallel configuration for ${RECIPE}.${RESET}"
-    echo "Add it to RECIPE_PARALLEL_CONFIG before launching this recipe."
+    echo "Add it to RECIPE_CONFIG before launching this recipe."
     exit 1
 fi
 
-read -r TP PP EP ETP CP <<< "${PARALLEL_VALUES}"
+read -r TP PP EP ETP CP MOE_FLEX_DISPATCHER_BACKEND MOE_FLEX_DISPATCHER_NUM_SMS <<< "${VALUES}"
 
 PARALLEL_CONFIG=(
     model.tensor_model_parallel_size=${TP}
@@ -133,9 +137,6 @@ PARALLEL_CONFIG=(
 )
 
 # ===================================== Model Config =====================================
-MOE_FLEX_DISPATCHER_BACKEND=deepep
-MOE_FLEX_DISPATCHER_NUM_SMS=24
-
 MODEL_CONFIG=(
 )
 
@@ -153,9 +154,11 @@ CKPT_AND_LOGGING_CONFIG=(
 )
 
 # ===================================== Profiler Config =====================================
+PROFILE_RANKS="[$(seq -s, 0 $(( WORLD_GPUS / PP )) $(( WORLD_GPUS - 1 )))]"
+
 PROFILING_CONFIG=(
     profiling.use_pytorch_profiler=true
-    profiling.profile_ranks=[0]
+    profiling.profile_ranks=${PROFILE_RANKS}
     profiling.profile_step_start=8
     profiling.profile_step_end=9
     profiling.pytorch_profiler_collect_callstack=true

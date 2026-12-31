@@ -1,5 +1,5 @@
 diff --git a/3rdparty/Megatron-LM/megatron/core/transformer/experimental_attention_variant/csa_utils/fused_sparse_attention.py b/3rdparty/Megatron-LM/megatron/core/transformer/experimental_attention_variant/csa_utils/fused_sparse_attention.py
-index 2d35b55e9b247aa4d514db28338adabb3833435f..8d7230a370105cbed45b524381d82860e26e23ce 100644
+index 2d35b55..8d7230a 100644
 --- a/3rdparty/Megatron-LM/megatron/core/transformer/experimental_attention_variant/csa_utils/fused_sparse_attention.py
 +++ b/3rdparty/Megatron-LM/megatron/core/transformer/experimental_attention_variant/csa_utils/fused_sparse_attention.py
 @@ -130,16 +130,34 @@ def _csa_fwd_flash_mla(
@@ -82,7 +82,7 @@ index 2d35b55e9b247aa4d514db28338adabb3833435f..8d7230a370105cbed45b524381d82860
  
  
 diff --git a/3rdparty/Megatron-LM/megatron/core/transformer/experimental_attention_variant/dsa_cudnn_kernels.py b/3rdparty/Megatron-LM/megatron/core/transformer/experimental_attention_variant/dsa_cudnn_kernels.py
-index 82578b0eeb623abe134bbd5e86e011afcb62650d..9a66d61828d2380dba795bb4ef89da38fd97c6ee 100644
+index 82578b0..9a66d61 100644
 --- a/3rdparty/Megatron-LM/megatron/core/transformer/experimental_attention_variant/dsa_cudnn_kernels.py
 +++ b/3rdparty/Megatron-LM/megatron/core/transformer/experimental_attention_variant/dsa_cudnn_kernels.py
 @@ -906,16 +906,28 @@ def _dsa_fwd_flash_mla(
@@ -159,10 +159,10 @@ index 82578b0eeb623abe134bbd5e86e011afcb62650d..9a66d61828d2380dba795bb4ef89da38
  
  
 diff --git a/3rdparty/Megatron-LM/megatron/core/utils.py b/3rdparty/Megatron-LM/megatron/core/utils.py
-index eb2bb05d276d90ab74c4d9b708dc0b80874638f3..dd8e678f23d37327f93550ddfdd514c0569dabd1 100644
+index 8f81c5c..3dca8c3 100644
 --- a/3rdparty/Megatron-LM/megatron/core/utils.py
 +++ b/3rdparty/Megatron-LM/megatron/core/utils.py
-@@ -554,10 +554,16 @@ def _missing_cudnn_dsa_kernel_dependencies() -> List[str]:
+@@ -662,10 +662,16 @@ def _missing_cudnn_dsa_kernel_dependencies() -> List[str]:
          from flash_mla import flash_mla_sparse_fwd  # noqa: F401
      except ImportError:
          missing.append("flash_mla")
