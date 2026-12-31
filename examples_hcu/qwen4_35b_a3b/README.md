@@ -209,3 +209,22 @@ bash train_qwen4_35b_a3b_sft.sh packed optimized "${args[@]}"
 每次训练从同一份权重开始，执行真实的优化器更新，不保存检查点。
 用 rank 0 的 `STEP` 日志核对每步的 `tokens`、`labels`、`pad` 和 `docs`。
 比较第 4 至 12 步时，将有效 token 总量除以这些步的总耗时，排除前 3 步的编译和预热开销。
+
+### 5.3 叠加已有的 Qwen4 HCU 补丁（可选）
+
+完成第 5.2 节的对照后，可在独立的干净副本中测试本目录已有的
+`qwen4_35b_a3b.patch`。该补丁会在 HIP 上为符合条件的输入启用 Triton 归一化路径，
+同时包含图文配方和权重适配等改动。纯文本验证只需应用这一份补丁。
+
+在每份代码副本的仓库根目录执行一次，沿用第 5.2 节的环境变量和 `args`。
+若两台机器共享同一个代码目录，补丁只需应用一次，训练命令仍需每台机器各执行一次。
+
+```shell
+example=examples_hcu/qwen4_35b_a3b
+git apply --check "$example/qwen4_35b_a3b.patch"
+git apply "$example/qwen4_35b_a3b.patch"
+bash "$example/train_qwen4_35b_a3b_sft.sh" packed optimized "${args[@]}"
+```
+
+对比时保持权重、数据、分配器上限和 BLAS 库一致。补丁会修改模型源码，
+请将这组结果单独记录，重新测量基线时使用未打补丁的副本。
