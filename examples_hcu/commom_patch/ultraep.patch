@@ -1,0 +1,1073 @@
+diff --git a/src/megatron/bridge/models/transformer_config.py b/src/megatron/bridge/models/transformer_config.py
+--- a/src/megatron/bridge/models/transformer_config.py
++++ b/src/megatron/bridge/models/transformer_config.py
+@@ -206,6 +206,17 @@
+ 
+     _NO_COPY_KEYS = {"_pg_collection"}
+ 
++    # UltraEP is opt-in. Adaptive settings are ignored while it is disabled.
++    moe_enable_ultraep: bool = False
++    moe_num_redundant_experts_per_rank: int = 0
++    moe_ultraep_autotune: bool = False
++    moe_ultraep_adaptive: bool = False
++    moe_ultraep_adaptive_check_interval: int = 4
++    moe_ultraep_adaptive_samples: int = 3
++    moe_ultraep_adaptive_max_samples: int = 5
++    moe_ultraep_adaptive_min_speedup: float = 0.01
++    moe_ultraep_adaptive_max_calibration_steps: int = 48
++
+     # Generalized tensor-parallel metadata was added after the frozen MCore dev pin.
+     # Keep it on the Bridge wrapper so one configuration remains usable with both pins.
+     tensor_parallel_num_weight_shards: int | None = None
+diff --git a/scripts/training/recipe_runner.py b/scripts/training/recipe_runner.py
+--- a/scripts/training/recipe_runner.py
++++ b/scripts/training/recipe_runner.py
+@@ -523,6 +523,15 @@
+     if dump_environment:
+         dump_env_rank0()
+ 
++    model = getattr(config, "model", None)
++    train_kwargs = {}
++    if getattr(model, "moe_enable_ultraep", False):
++        from megatron.bridge.training.ultraep import UltraEPCallback
++
++        train_kwargs["callbacks"] = [UltraEPCallback(config)]
++    elif getattr(model, "moe_ultraep_autotune", False):
++        raise ValueError("model.moe_ultraep_autotune=true requires model.moe_enable_ultraep=true")
++
+     if dryrun:
+         if dryrun_world_size is not None:
+             from megatron.bridge.training.config import runtime_config_update
+@@ -548,7 +557,7 @@
+         config.print_yaml()
+ 
+     train_func = _load_train_function(mode)
+-    train_func(config=config, forward_step_func=step_func)
++    train_func(config=config, forward_step_func=step_func, **train_kwargs)
+ 
+     _destroy_process_group()
+ 
+diff --git a/src/megatron/bridge/training/ultraep.py b/src/megatron/bridge/training/ultraep.py
+new file mode 100644
+--- /dev/null
++++ b/src/megatron/bridge/training/ultraep.py
+@@ -0,0 +1,615 @@
++# Copyright (c) 2026, NVIDIA CORPORATION. All rights reserved.
++# Copyright (c) 2026 Hygon Information Technology Co., Ltd.
++# SPDX-License-Identifier: Apache-2.0
++
++"""UltraEP for HCU MoE training."""
++
++import logging
++import math
++import time
++from contextlib import ExitStack
++from functools import wraps
++
++import torch
++import torch.distributed as dist
++from megatron.core.num_microbatches_calculator import get_num_microbatches
++from megatron.core.transformer.moe.moe_layer import MoELayer
++from megatron.core.transformer.moe.token_dispatcher import MoEAlltoAllTokenDispatcher
++from megatron.core.utils import ensure_params_ready
++
++from megatron.bridge.training.callbacks import Callback, CallbackContext
++from megatron.bridge.training.config import ConfigContainer
++from megatron.bridge.training.ultraep_adaptive import AdaptiveConfig, AdaptiveController, OnlineComparison
++from megatron.bridge.utils.common_utils import print_rank_0
++
++
++logger = logging.getLogger(__name__)
++
++
++class _OnBackward(torch.autograd.Function):
++    """Run a communication operation at a specific edge of the MoE graph."""
++
++    @staticmethod
++    def forward(ctx, tensor, operation):
++        ctx.operation = operation
++        return tensor
++
++    @staticmethod
++    def backward(ctx, grad):
++        ctx.operation()
++        return grad, None
++
++
++def _bind_experts(layer, manager, layer_id):
++    """Attach scratch slots only after checkpoint loading and optimizer/DDP setup."""
++    owned = manager.num_local_master_experts
++    physical = owned + manager.num_local_redundant_experts
++    weights, grads, master_params = [], [], []
++    for fc, linear in enumerate((layer.experts.linear_fc1, layer.experts.linear_fc2), start=1):
++        if linear.num_gemms != owned or linear.num_virtual_experts or getattr(linear, "single_grouped_weight", False):
++            raise ValueError("UltraEP requires separate, non-virtual grouped expert weights")
++        masters = [getattr(linear, f"weight{i}") for i in range(owned)]
++        if any(w.dtype != torch.bfloat16 or w.main_grad.dtype != torch.float32 for w in masters):
++            raise ValueError("UltraEP requires BF16 weights and FP32 main_grad")
++        master_params.extend(masters)
++        weights.append([w.data for w in masters])
++        grads.append([w.main_grad for w in masters])
++        replica_w = getattr(manager, f"local_replica_fc{fc}_weight_buffer")
++        replica_g = getattr(manager, f"local_replica_fc{fc}_grad_buffer")
++        for i in range(manager.num_local_redundant_experts):
++            replica = torch.nn.Parameter(replica_w[i].view_as(masters[0]))
++            replica.main_grad = replica_g[i].view_as(masters[0])
++            # Same unregistered slots as TEGroupedMLP.bind_virtual_experts. MCore
++            # checkpoints num_gemms - num_virtual_experts, i.e. only the masters.
++            object.__setattr__(linear, f"weight{owned + i}", replica)
++            object.__setattr__(linear, f"bias{owned + i}", replica.new_empty(0))
++        linear.num_virtual_experts = manager.num_local_redundant_experts
++        linear.num_gemms = physical
++
++    manager.construct_local_master_ptr_pool(layer_id, weights[0], weights[1], grads[0], grads[1])
++    dispatcher = layer.token_dispatcher
++    start = layer.ep_group.rank() * physical
++    dispatcher.local_expert_indices = list(range(start, start + physical))
++    dispatcher.num_local_experts = physical
++    if isinstance(dispatcher, MoEAlltoAllTokenDispatcher):
++        dispatcher.num_experts = physical * layer.ep_group.size()
++        # MCore constructs chunk permutations from the logical slots at initialization.
++        chunks = torch.arange(dispatcher.num_experts * dispatcher.tp_size, device=dispatcher.permute_idx_device)
++        dispatcher.sort_input_by_local_experts = chunks.reshape(-1, physical).T.ravel()
++        dispatcher.restore_output_by_local_experts = chunks.reshape(physical, -1).T.ravel()
++    else:
++        dispatcher._comm_manager.num_local_experts = physical
++        dispatcher._comm_manager.num_experts = physical * layer.ep_group.size()
++    return master_params
++
++
++def _expand_topk_routes(
++    layer: MoELayer, probs: torch.Tensor, expert_ids: torch.Tensor
++) -> tuple[torch.Tensor, torch.Tensor]:
++    """Convert DeepEP top-k IDs and either probability layout to logical expert columns."""
++    if expert_ids.ndim != 2 or expert_ids.dtype not in (torch.int32, torch.int64):
++        raise ValueError(f"Expected 2-D top-k expert IDs, got {expert_ids.shape} with {expert_ids.dtype}")
++
++    tokens, topk = expert_ids.shape
++    experts = layer.config.num_moe_experts
++    if probs.shape != (tokens, experts) and probs.shape != (tokens, topk):
++        raise ValueError(
++            f"Unexpected router probabilities {probs.shape}, expected ({tokens}, {experts}) or ({tokens}, {topk})"
++        )
++
++    compact = probs.size(1) != experts
++    if topk == experts:
++        # Width alone cannot distinguish route order from expert order in this case.
++        compact_rule = getattr(layer.router, "_compact_route_probs", None)
++        compact = compact_rule is not None and compact_rule(True)
++
++    # Sink dropped routes in a discarded column so expert zero and its gradients stay intact.
++    indices = expert_ids.long().masked_fill(expert_ids < 0, experts)
++    mask = probs.new_zeros((tokens, experts + 1), dtype=torch.bool)
++    routing_map = mask.scatter_(1, indices, True)[:, :experts].contiguous()
++    if compact:
++        full_probs = probs.new_zeros((tokens, experts + 1))
++        probs = full_probs.scatter_(1, indices, probs)[:, :experts].contiguous()
++    return probs, routing_map
++
++
++class _ReplicaWeightEvent:
++    """Include incoming writes in the wait measured by the wheel's autotuner."""
++
++    def __init__(self, native, ready):
++        self.native = native
++        self.event = native.event
++        self.ready = ready
++
++    def current_stream_wait(self):
++        self.native.current_stream_wait()
++        torch.cuda.current_stream().wait_event(self.ready)
++
++
++class _ReplicaSync:
++    """Order peer accesses to replica buffers on the UltraEP communication stream."""
++
++    def __init__(self, manager):
++        self.manager = manager
++        group = manager.group
++        # Keep the fences independent of DeepEP and load-gather collectives.
++        # Some pipeline stages have no experts and never construct this group.
++        if dist.group.WORLD.bound_device_id is not None:
++            self.group = dist.split_group(parent_pg=group, split_ranks=[list(range(group.size()))])
++        else:
++            self.group = dist.new_group(ranks=dist.get_process_group_ranks(group), use_local_synchronization=True)
++        self.token = torch.zeros(1, dtype=torch.int32, device="cuda")
++        self.stream = manager.get_comm_stream()
++
++    def weight_sync(self, index, async_finish=False):
++        native = self.manager.weight_sync(index, async_finish=True)
++        # Each owner only knows when its own outgoing copies have completed.
++        with torch.cuda.stream(self.stream):
++            dist.all_reduce(self.token, group=self.group)
++            ready = torch.cuda.Event()
++            ready.record()
++        event = _ReplicaWeightEvent(native, ready)
++        if async_finish:
++            return event
++        event.current_stream_wait()
++
++    def grad_reduce(self, index):
++        # A master reads gradients written on other ranks, including delayed wgrad.
++        self.stream.wait_stream(torch.cuda.current_stream())
++        with torch.cuda.stream(self.stream):
++            dist.all_reduce(self.token, group=self.group)
++        return self.manager.grad_reduce(index, async_finish=True)
++
++
++def _attach(layer, manager, layer_id, ddp, sync):
++    """Keep MCore's original routing, shared experts, dispatch, combine and mask handling."""
++    masters = _bind_experts(layer, manager, layer_id)
++    preprocess, dispatch = layer.preprocess, layer.dispatch
++    slot = None
++    weight_event = None
++    grad_events = {}
++    pending_ready = {}
++
++    # The same MoE layer can have multiple outstanding microbatches.
++    # Replay already restores replica weights. Delayed expert Wgrad remains
++    # scheduled by MCore after Dgrad, on its existing stream.
++    restore_events = {}
++
++    def restore(index):
++        restore_events[index] = sync.weight_sync(index, async_finish=True)
++
++    def wait_for_replica(index):
++        restore_events.pop(index).current_stream_wait()
++
++    if not layer.moe_layer_recompute:
++        combine_preprocess = layer.token_dispatcher.combine_preprocess
++
++        @wraps(combine_preprocess)
++        def prepare_combine(expert_output, *args, **kwargs):
++            index = slot
++            if torch.is_grad_enabled() and expert_output.requires_grad:
++                # This gradient arrives after combine backward and unpermutation,
++                # immediately before the experts' first Dgrad reads the weights.
++                expert_output.register_hook(lambda grad: wait_for_replica(index))
++            return combine_preprocess(expert_output, *args, **kwargs)
++
++        layer.token_dispatcher.combine_preprocess = prepare_combine
++
++    def defer_ready(index):
++        # Arm on backward, not forward. Several microbatches can be in flight,
++        # and a checkpointed forward may run once without a backward.
++        if pending_ready:
++            raise RuntimeError("Overlapping UltraEP backwards for the same expert weights")
++        pending_ready[index] = []
++        for param in masters:
++            param._ultraep_pending_ready = pending_ready[index]
++
++    def start_reduce(index):
++        grad_events[index] = sync.grad_reduce(index)
++
++    def finish_reduce(index):
++        manager.wait_grad_reduce(grad_events.pop(index), layer_id=index)
++        if ddp.overlap_grad_reduce:
++            ready = pending_ready.pop(index)
++            for param in masters:
++                del param._ultraep_pending_ready
++            # Late AccumulateGrad hooks now take the normal DDP path.
++            for group, param, force_all_reduce in ready:
++                group.register_grad_ready(param, force_all_reduce)
++
++    def wrap_forward(forward, hidden_states):
++        if torch.is_grad_enabled() and ddp.overlap_grad_reduce and not hidden_states.requires_grad:
++            raise RuntimeError("UltraEP DDP overlap requires a differentiable MoE input")
++        # A selective checkpoint replays this closure with the original microbatch slot.
++        index = manager.allocate_microbatch_slot(layer_id)
++
++        @wraps(forward)
++        def run(hidden_states, *args, **kwargs):
++            nonlocal slot
++            slot = index
++            # Join after the router and shared-expert backward paths, before DDP sees ready grads.
++            hidden_states = _OnBackward.apply(hidden_states, lambda: finish_reduce(index))
++            output, bias = forward(hidden_states, *args, **kwargs)
++            # Selective replay already restores this layer's replica weights.
++            if not layer.moe_layer_recompute:
++                output = _OnBackward.apply(output, lambda: restore(index))
++            return output, bias
++
++        return run
++
++    @wraps(preprocess)
++    def place(hidden_states, probs, routing_map, *args, **kwargs):
++        nonlocal weight_event
++        if slot is None:
++            raise RuntimeError("UltraEP requires the matching MoELayer.forward patch")
++        if routing_map.dtype != torch.bool:
++            probs, routing_map = _expand_topk_routes(layer, probs, routing_map)
++        # Weight sync consumes both FCs before their module pre-hooks can run.
++        if ddp.overlap_param_gather:
++            ensure_params_ready(masters)
++        manager.update_placement(slot, routing_map)
++        weight_event = sync.weight_sync(slot, async_finish=True)
++        physical_probs, physical_map = manager.reroute(slot, probs.float(), routing_map)
++        return preprocess(hidden_states, physical_probs.to(probs.dtype), physical_map, *args, **kwargs)
++
++    @wraps(dispatch)
++    def exchange(hidden_states, probs):
++        index = slot
++        hidden_states = _OnBackward.apply(hidden_states, lambda: start_reduce(index))
++        result = dispatch(hidden_states, probs)
++        # Let the token exchange overlap weight sync. Experts need the weights after dispatch.
++        manager.wait_weight_sync(weight_event, layer_id=index)
++        return result
++
++    if ddp.overlap_grad_reduce:
++        combine = layer.combine
++
++        @wraps(combine)
++        def combine_with_ddp(output):
++            index = slot
++            if torch.is_grad_enabled() and output.requires_grad:
++                output.register_hook(lambda grad: defer_ready(index))
++            return combine(output)
++
++        layer.combine = combine_with_ddp
++
++    layer._ultraep_wrap_forward = wrap_forward
++    layer.preprocess, layer.dispatch = place, exchange
++
++
++def _execution_state(layers):
++    """Only the fields changed by _attach, never the master tensors or their gradients."""
++    for layer in layers:
++        if layer.megakernel_experts is not None:
++            yield layer.megakernel_experts, "ultraep", layer.megakernel_experts.ultraep
++            continue
++        yield layer, "_ultraep_wrap_forward", getattr(layer, "_ultraep_wrap_forward", None)
++        for name in ("preprocess", "dispatch", "combine"):
++            yield layer, name, getattr(layer, name)
++        for linear in (layer.experts.linear_fc1, layer.experts.linear_fc2):
++            yield linear, "num_gemms", linear.num_gemms
++            yield linear, "num_virtual_experts", linear.num_virtual_experts
++        dispatcher = layer.token_dispatcher
++        yield dispatcher, "combine_preprocess", dispatcher.combine_preprocess
++        yield dispatcher, "num_local_experts", dispatcher.num_local_experts
++        yield dispatcher, "local_expert_indices", dispatcher.local_expert_indices
++        if isinstance(dispatcher, MoEAlltoAllTokenDispatcher):
++            for name in ("num_experts", "sort_input_by_local_experts", "restore_output_by_local_experts"):
++                yield dispatcher, name, getattr(dispatcher, name)
++        else:
++            comm = dispatcher._comm_manager
++            yield comm, "num_experts", comm.num_experts
++            yield comm, "num_local_experts", comm.num_local_experts
++
++
++def _observe(layers, manager, hooks, num_microbatches, sample_index):
++    """Rotate the sampled forward per layer before replica dispatch, including MTP."""
++    n = len(layers)
++    ranks, owned = manager.num_ranks, manager.num_local_master_experts
++    packet = torch.zeros(n * ranks + 1, dtype=torch.int64, device="cuda")
++    rows = packet[:-1].view(n, ranks)
++    calls = [0] * n
++    stride = max(1, num_microbatches // n)
++    while math.gcd(stride, num_microbatches) != 1:
++        stride += 1
++
++    def observe(index, row):
++        target = (sample_index + index * stride) % num_microbatches
++
++        def hook(router, inputs, output):
++            if torch._C._current_graph_task_id() != -1:
++                return
++            calls[index] += 1
++            if calls[index] != target + 1:
++                return
++            routing = output[1]
++            if routing.dtype == torch.bool:
++                torch.sum(routing.reshape(-1, ranks, owned), dim=(0, 2), dtype=torch.int64, out=row)
++            else:
++                # Compact top-k logical expert IDs. Ignore dropped routes.
++                ids = routing.reshape(-1).long()
++                row.scatter_add_(0, ids.clamp_min(0) // owned, (ids >= 0).long())
++
++        return hook
++
++    def check_calls():
++        if any(c != num_microbatches for c in calls):
++            packet[-1].fill_(1)
++
++    hooks.callback(check_calls)
++    for index, layer in enumerate(layers):
++        handle = layer.router.register_forward_hook(observe(index, rows[index]))
++        hooks.callback(handle.remove)
++    return packet
++
++
++def _load_ratio(packet, group):
++    dist.all_reduce(packet, group=group)
++    loads = packet[:-1].view(-1, group.size())
++    total = loads.sum()
++    peak = loads.amax(dim=1).sum().double()
++    valid = (packet[-1] == 0) & (total > 0)
++    return torch.where(valid, peak * group.size() / total.clamp_min(1), 0.0)
++
++
++class UltraEPCallback(Callback):
++    """Bind UltraEP to this training run without patching global MCore classes."""
++
++    def __init__(self, config: ConfigContainer) -> None:
++        model = config.model
++        if model.moe_num_redundant_experts_per_rank <= 0:
++            raise ValueError("model.moe_num_redundant_experts_per_rank must be positive when UltraEP is enabled")
++        # Set the precision policy before Bridge builds DDP and its gradient buffers.
++        if not config.mixed_precision.grad_reduce_in_fp32 or not config.ddp.grad_reduce_in_fp32:
++            logger.info("UltraEP enables FP32 gradient accumulation and reduction")
++            config.mixed_precision.grad_reduce_in_fp32 = True
++            config.ddp.grad_reduce_in_fp32 = True
++        if model.moe_token_dispatcher_type != "alltoall" and not (
++            model.moe_token_dispatcher_type == "flex" and model.moe_flex_dispatcher_backend == "deepep"
++        ):
++            raise ValueError("HCU UltraEP requires alltoall or flex/deepep")
++        if model.expert_tensor_parallel_size != 1:
++            raise ValueError("UltraEP expects unsharded expert weights (ETP = 1)")
++        if not model.moe_grouped_gemm or not model.gradient_accumulation_fusion or model.add_bias_linear:
++            raise ValueError("UltraEP requires bias-free grouped experts with fused gradient accumulation")
++        if getattr(model, "delay_wgrad_compute", False):
++            raise ValueError("UltraEP requires the standard MoE forward path without delay_wgrad_compute")
++        if model.cuda_graph_impl not in (None, "none"):
++            raise ValueError("HCU UltraEP requires eager execution without CUDA graphs")
++        if model.moe_megakernel_backend not in (None, "mega_moe"):
++            raise ValueError("UltraEP supports native experts or MegaMoE")
++        self.policy = AdaptiveConfig.from_model(model) if model.moe_ultraep_adaptive else None
++        self.megamoe = model.moe_megakernel_backend == "mega_moe"
++        if self.megamoe and (model.moe_megakernel_backend_config or {}).get("precision", "bf16") != "bf16":
++            raise ValueError("UltraEP with MegaMoE requires BF16 experts")
++        self.coordinators = []
++        self.replicas = model.moe_num_redundant_experts_per_rank
++        self.autotune = model.moe_ultraep_autotune
++        self.manager = None
++        self.resume_after_eval = False
++        self.iteration = 0
++        self.started = None
++
++    def on_train_start(self, context: CallbackContext) -> None:
++        """Give each local MoE, including the MTP expert block, a distinct runtime ID."""
++        import ultra_ep
++
++        layers = [m for chunk in context.model for m in chunk.modules() if isinstance(m, MoELayer)]
++        self.layers = layers
++        self.states = {False: list(_execution_state(layers))}
++        self.active = True
++        if self.policy is not None:
++            if context.state.cfg.model.overlap_moe_expert_parallel_comm:
++                raise ValueError("Adaptive UltraEP does not support EP overlap")
++            self.step = 0
++            self.workload = None
++            self.packet = None
++            self.hooks = ExitStack()
++        if not layers:
++            # A dense-only pipeline stage still participates in adaptive step decisions.
++            self.states[True] = []
++            return
++        first = layers[0]
++        # Match LM's in-flight microbatch budget and allow for forward replay.
++        pp = first.config.pipeline_model_parallel_size
++        vp = first.config.virtual_pipeline_model_parallel_size
++        in_flight = pp * (vp + 1) if vp and vp > 1 else pp
++
++        def expert_size(linear: torch.nn.Module) -> int:
++            return (linear.weight[0] if self.megamoe else linear.weight0).numel()
++
++        self.manager = ultra_ep.Manager(
++            group=first.ep_group,
++            num_layers=len(layers),
++            num_local_master_experts=first.num_local_experts,
++            num_local_redundant_experts=self.replicas,
++            expert_fc1_numel=expert_size(first.experts.linear_fc1),
++            expert_fc2_numel=expert_size(first.experts.linear_fc2),
++            max_microbatches=3 * in_flight,
++            explicitly_destroy=True,
++            autotune=ultra_ep.AutotuneConfig(enabled=self.autotune),
++        )
++        if self.megamoe:
++            from primus_turbo.pytorch.hygon.megamoe_ultraep import UltraEPMegaMoE
++
++            for index, layer in enumerate(layers, start=1):
++                coordinator = UltraEPMegaMoE(self.manager, index)
++                # DDP uses main_grad. Match Turbo's Megatron adapter for its dummy gradient.
++                coordinator._efficient_wgrad_dummy = True
++                layer.megakernel_experts.ultraep = coordinator
++                self.coordinators.append(coordinator)
++            print_rank_0(f"UltraEP + MegaMoE enabled for {len(layers)} layers, {self.replicas} replicas/rank")
++        else:
++            sync = _ReplicaSync(self.manager)
++            for index, layer in enumerate(layers, start=1):
++                _attach(layer, self.manager, index, context.state.cfg.ddp, sync)
++        self.states[True] = list(_execution_state(layers))
++        logger.info(
++            "UltraEP active for %d MoE layers, %d replicas/rank, autotune=%s",
++            len(layers),
++            self.replicas,
++            self.autotune,
++        )
++
++    def _select(self, active: bool) -> None:
++        if active == self.active:
++            return
++        if self.active:
++            for coordinator in self.coordinators:
++                coordinator.finish_phase_fences()
++        # Switch only between complete train steps, after all replica work has drained.
++        torch.cuda.synchronize()
++        for module, name, value in self.states[active]:
++            setattr(module, name, value)
++        self.active = active
++
++    def _adaptive_start(self, context: CallbackContext) -> None:
++        self.step += 1
++        cfg = context.state.cfg
++        workload = (cfg.model.seq_length, cfg.train.micro_batch_size, get_num_microbatches())
++        if workload != self.workload:
++            self.workload = workload
++            self.controller = AdaptiveController(self.policy)
++            self.online = None
++            self._select(self.controller.active)
++        if self.online is not None and not self.online.begin_step(self.step):
++            return
++        timed = self.online is None or self.online.probing
++        sample_index = self.online.sample_index if self.online is not None else 0
++        if self.manager is not None:
++            self.packet = _observe(self.layers, self.manager, self.hooks, workload[2], sample_index)
++        else:
++            self.packet = torch.empty(0, dtype=torch.int64, device="cuda")
++        if timed:
++            torch.cuda.synchronize()
++            self.started = time.perf_counter()
++
++    def _adaptive_end(self, context: CallbackContext) -> None:
++        if self.packet is None:
++            return
++        elapsed = None
++        if self.started is not None:
++            torch.cuda.synchronize()
++            elapsed = (time.perf_counter() - self.started) * 1000
++            self.started = None
++        self.hooks.close()
++        packet, self.packet = self.packet, None
++        invalid = bool(context.skipped_iter) or (
++            context.grad_norm is not None and not math.isfinite(context.grad_norm)
++        )
++        invalid |= elapsed is not None and (not math.isfinite(elapsed) or elapsed <= 0)
++        # One decision for the whole model, including the slowest DP replica.
++        stats = torch.tensor(
++            [
++                elapsed if elapsed is not None and math.isfinite(elapsed) else 0.0,
++                invalid,
++                0.0,
++                0.0,
++                self.online is None and self.manager is not None and self.manager.autotune_collecting,
++            ],
++            dtype=torch.float64,
++            device=packet.device,
++        )
++        if self.manager is not None:
++            stats[2] = _load_ratio(packet, self.manager.group)
++            stats[3] = stats[2] <= 0
++        dist.all_reduce(stats, op=dist.ReduceOp.MAX)
++        slowest, bad_step, ratio, bad_load, collecting = stats.tolist()
++        valid = not (bad_step or bad_load)
++        duration = slowest if elapsed is not None else None
++        previous = self.active
++        if self.online is not None:
++            event = self.online.observe(ratio, duration, valid and ratio > 0)
++            self._select(self.online.active)
++            self.controller.active = self.online.active
++        else:
++            controller = self.controller
++            if controller.phase == "tune" and self.manager is not None:
++                if valid:
++                    self.iteration += 1
++                    self.manager.autotune_iteration_end(self.iteration, iteration_time_ms=duration)
++                else:
++                    # PR56 drops the recorded waits of a skipped optimizer step.
++                    for name in ("_autotune_ws_wait_events", "_autotune_grad_wait_events"):
++                        pending = getattr(self.manager, name, None)
++                        if pending is not None:
++                            pending.clear()
++            controller.step_end(duration, valid=valid, tuning=bool(collecting), workload=self.workload)
++            self._select(controller.active)
++            event = controller.phase
++            if controller.complete:
++                self.online = OnlineComparison(
++                    self.active,
++                    ratio if valid and ratio > 0 else None,
++                    self.policy.min_speedup,
++                    check_interval=self.policy.check_interval,
++                    start_step=self.step,
++                )
++                print_rank_0(f"UltraEP calibration: {controller.result}")
++        print_rank_0(
++            f"UltraEP adaptive step={self.step} active={previous} load={ratio:.3f} valid={valid} "
++            f"event={event or 'check'} next_active={self.active}"
++        )
++
++    def on_train_step_start(self, context: CallbackContext) -> None:
++        """Measure only the training steps requested by the runtime tuner."""
++        # Bridge can leave a timed-out evaluation without firing on_eval_end.
++        if self.resume_after_eval:
++            self.on_eval_end(context)
++        if self.policy is not None:
++            return self._adaptive_start(context)
++        if self.autotune and self.manager is not None and self.manager.autotune_collecting:
++            self.iteration += 1
++            if self.manager.autotune_needs_iteration_time(self.iteration):
++                torch.cuda.synchronize()
++                self.started = time.perf_counter()
++
++    def on_train_step_end(self, context: CallbackContext) -> None:
++        """Report one sample per full step, after all microbatches and the optimizer."""
++        if self.policy is not None:
++            return self._adaptive_end(context)
++        if self.autotune and self.manager is not None and self.manager.autotune_collecting:
++            elapsed = None
++            if self.started is not None:
++                torch.cuda.synchronize()
++                elapsed = (time.perf_counter() - self.started) * 1000
++                self.started = None
++            self.manager.autotune_iteration_end(self.iteration, iteration_time_ms=elapsed)
++
++    def on_eval_start(self, context: CallbackContext) -> None:
++        # Forward-only batches have no backward to retire replica placements.
++        if self.manager is not None and self.active:
++            self._select(False)
++            self.resume_after_eval = True
++
++    def on_eval_end(self, context: CallbackContext) -> None:
++        if self.resume_after_eval:
++            self._select(True)
++            self.resume_after_eval = False
++
++    on_test_start = on_eval_start
++    on_test_end = on_eval_end
++
++    def on_train_end(self, context: CallbackContext) -> None:
++        """Return to master-only execution before Bridge's final validation/test."""
++        if self.policy is not None:
++            self.hooks.close()
++        if self.manager is None:
++            return
++        self.resume_after_eval = False
++        self._select(False)
++        self.states.clear()
++        if self.coordinators:
++            reroutes = sum(c.counts["reroute"] for c in self.coordinators)
++            reductions = sum(c.counts["grad_reduce"] for c in self.coordinators)
++            print_rank_0(f"UltraEP + MegaMoE on rank 0: reroute={reroutes}, grad_reduce={reductions}")
++            self.coordinators.clear()
++        else:
++            # _bind_experts added unregistered aliases into the manager's buffers.
++            for layer in self.layers:
++                for linear in (layer.experts.linear_fc1, layer.experts.linear_fc2):
++                    for i in range(linear.num_gemms, linear.num_gemms + self.replicas):
++                        delattr(linear, f"weight{i}")
++                        delattr(linear, f"bias{i}")
++        self.manager.destroy()
++        self.manager = None
+diff --git a/src/megatron/bridge/training/ultraep_adaptive.py b/src/megatron/bridge/training/ultraep_adaptive.py
+new file mode 100644
+--- /dev/null
++++ b/src/megatron/bridge/training/ultraep_adaptive.py
+@@ -0,0 +1,363 @@
++# Copyright (c) 2026, NVIDIA CORPORATION. All rights reserved.
++# Copyright (c) 2026 Hygon Information Technology Co., Ltd.
++# SPDX-License-Identifier: Apache-2.0
++"""Bounded, process-local policy for comparing UltraEP with master-only training.
++
++The training bridge supplies globally reduced times and validity. This policy
++does not synchronize devices, execute training, or advance the runtime tuner.
++"""
++
++import math
++from collections import deque
++from dataclasses import dataclass
++from statistics import median
++
++
++@dataclass(frozen=True)
++class AdaptiveConfig:
++    """Settings for initial calibration and subsequent step-time comparisons."""
++
++    samples: int = 3
++    max_samples: int = 5
++    min_speedup: float = 0.01
++    max_calibration_steps: int = 48
++    check_interval: int = 4
++
++    @classmethod
++    def from_model(cls, model) -> "AdaptiveConfig":
++        """Read the resolved Bridge model settings."""
++        return cls(
++            samples=model.moe_ultraep_adaptive_samples,
++            max_samples=model.moe_ultraep_adaptive_max_samples,
++            min_speedup=model.moe_ultraep_adaptive_min_speedup,
++            max_calibration_steps=model.moe_ultraep_adaptive_max_calibration_steps,
++            check_interval=model.moe_ultraep_adaptive_check_interval,
++        )
++
++    def __post_init__(self):
++        if self.check_interval < 1:
++            raise ValueError("adaptive check interval must be positive")
++        if self.samples < 3 or self.samples % 2 != 1:
++            raise ValueError("adaptive samples must be odd and >= 3")
++        if self.max_samples < self.samples or self.max_samples % 2 != 1:
++            raise ValueError("adaptive max samples must be odd and >= samples")
++        if not math.isfinite(self.min_speedup) or not 0 <= self.min_speedup < 1:
++            raise ValueError("adaptive min speedup must be finite and in [0, 1)")
++        if self.max_calibration_steps < 2 * self.samples + 8:
++            raise ValueError("adaptive calibration budget must be >= 2 * samples + 8")
++
++
++class AdaptiveController:
++    """Warm up UltraEP and baseline, finish optional tuning, then compare modes.
++
++    Each mode change gets one unscored settling step. A/B pairs reverse order
++    on successive rounds. Consistent paired wins allow early selection;
++    disagreement gets bounded additional observations. Final selection uses
++    median step times without a duration-noise or paired-win threshold.
++    """
++
++    def __init__(self, config: AdaptiveConfig):
++        self.config = config
++        self.phase = "ultraep_warmup"
++        self.active = True
++        self.steps = 0
++        self._warmups = 2
++        self._settling = 0
++        self._probe_index = 0
++        self.times = {False: [], True: []}
++        self.result = None
++        self._workload = None
++
++    @property
++    def complete(self):
++        return self.phase == "complete"
++
++    @property
++    def needs_timing(self):
++        return self.phase == "compare" and self._settling == 0
++
++    def _probe_mode(self):
++        # A B | B A | A B ...
++        round_index, position = divmod(self._probe_index, 2)
++        return bool(position ^ (round_index % 2))
++
++    def _next_mode(self):
++        active = self._probe_mode()
++        self._settling = int(active != self.active)
++        self.active = active
++
++    def _measurements(self):
++        # Each A/B or B/A round contributes one entry to each mode's list.
++        # Exclude a pending half-round from both scores and win counts when
++        # the total budget is reached.
++        count = min(map(len, self.times.values()))
++        times = {mode: values[:count] for mode, values in self.times.items()}
++        baseline = median(times[False]) if count else None
++        ultraep = median(times[True]) if count else None
++        paired_speedups = [
++            (baseline_ms - ultraep_ms) / baseline_ms for baseline_ms, ultraep_ms in zip(times[False], times[True])
++        ]
++        return {
++            "baseline_ms": baseline,
++            "ultraep_ms": ultraep,
++            "relative_mad": {
++                name: median(abs(t - center) for t in times[mode]) / center if center else None
++                for mode, name, center in ((False, "baseline", baseline), (True, "ultraep", ultraep))
++            },
++            "speedup": (baseline - ultraep) / baseline if baseline and ultraep else None,
++            "paired_speedups": paired_speedups,
++            "paired_wins": sum(speedup > 0 for speedup in paired_speedups),
++            "paired_samples": len(paired_speedups),
++            "samples": {"baseline": len(self.times[False]), "ultraep": len(self.times[True])},
++        }
++
++    def _has_median_speedup(self, measurements):
++        return (
++            measurements["paired_samples"] >= self.config.samples
++            and measurements["speedup"] > 0
++            and measurements["speedup"] >= self.config.min_speedup
++        )
++
++    def _finish(self, active, reason):
++        self.active = active
++        self.phase = "complete"
++        self.result = {
++            "enabled": active,
++            "reason": reason,
++            **self._measurements(),
++            "calibration_steps": self.steps,
++        }
++
++    def step_end(self, elapsed_ms, *, valid=True, tuning=False, workload=None):
++        if self.complete:
++            return
++        self.steps += 1
++        if workload is not None:
++            if self._workload is not None and workload != self._workload:
++                self._finish(False, "workload changed during calibration")
++                return
++            self._workload = workload
++        if valid:
++            if self.phase == "ultraep_warmup":
++                self._warmups -= 1
++                if self._warmups == 0:
++                    self.phase = "warmup"
++                    self.active = False
++                    self._warmups = 2
++            elif self.phase == "warmup":
++                self._warmups -= 1
++                if self._warmups == 0:
++                    self.phase = "tune" if tuning else "compare"
++                    if tuning:
++                        self.active = True
++                    else:
++                        self._next_mode()
++            elif self.phase == "tune":
++                if not tuning:
++                    self.phase = "compare"
++                    self._next_mode()
++            elif self._settling:
++                self._settling -= 1
++            elif elapsed_ms is not None and math.isfinite(elapsed_ms) and elapsed_ms > 0:
++                self.times[self.active].append(elapsed_ms)
++                self._probe_index += 1
++                count = min(map(len, self.times.values()))
++                if count >= self.config.samples and count % 2 == 1 and self._probe_index % 2 == 0:
++                    measurements = self._measurements()
++                    enabled = self._has_median_speedup(measurements)
++                    no_gain = not any(
++                        speedup > 0 and speedup >= self.config.min_speedup
++                        for speedup in measurements["paired_speedups"]
++                    )
++                    if count >= self.config.max_samples:
++                        self._finish(enabled, "measured speedup" if enabled else "insufficient stable speedup")
++                    elif enabled and measurements["paired_wins"] == count:
++                        self._finish(True, "measured speedup")
++                    elif no_gain:
++                        self._finish(False, "insufficient stable speedup")
++                if not self.complete:
++                    self._next_mode()
++        if not self.complete and self.steps >= self.config.max_calibration_steps:
++            # Do not discard already consistent evidence merely because an
++            # extra observation or settling step consumed the remaining budget.
++            enabled = self._has_median_speedup(self._measurements())
++            self._finish(enabled, "measured speedup" if enabled else "calibration budget exhausted")
++
++
++class OnlineComparison:
++    """Recheck on sustained load drift or after a bounded number of valid checks."""
++
++    # Reuse scheduled checks. A stable winner needs progressively fewer
++    # comparisons, but equal peak loads can still hide a change in locality.
++    _INITIAL_PERIOD = 256
++    _MAX_PERIOD = 1024
++    _HIGH_LOAD = 1.5
++    _PROBE_STEPS = 5  # two times per mode plus one settling step
++
++    def __init__(
++        self,
++        active,
++        anchor,
++        min_speedup,
++        *,
++        check_interval=AdaptiveConfig.check_interval,
++        start_step=0,
++    ):
++        self.check_interval = check_interval
++        self.period = self._INITIAL_PERIOD
++        self.early_probe_step = None
++        if not active and anchor is not None and anchor >= self._HIGH_LOAD:
++            # Move the first five scheduled checks together, ending on the
++            # fifth slot. The comparison never borrows a future reduction.
++            # Leave one unscored step after calibration, even at interval one.
++            end = (start_step // check_interval + self._PROBE_STEPS) * check_interval
++            if end - start_step < self.period:
++                self.early_probe_step = max(start_step + 2, end - self._PROBE_STEPS + 1)
++        self.checks = 0
++        self._next_position = 0
++        self._recent_positions = deque(maxlen=2)
++        self.required_changes = 2
++        self.quiet_checks = 0
++        self.active = active
++        self.anchor = anchor
++        self.min_speedup = min_speedup
++        self.load_range = None
++        self.changed_samples = 0
++        self.cooldown = 0
++        self.retried = False
++        self.origin = None
++        self.samples = []
++        self.settling = False
++        self.attempts = 0
++
++    @property
++    def probing(self):
++        return self.origin is not None
++
++    def begin_step(self, step):
++        """Start a scheduled comparison if due and return whether to sample."""
++        if self.probing:
++            return True
++        if self.early_probe_step is None:
++            return step % self.check_interval == 0
++        if step < self.early_probe_step:
++            return False
++        # No preceding load checks in this window. Compare the same two
++        # rotating positions in both modes and resume at the next position.
++        self._recent_positions.extend((0, 1))
++        self._next_position = 2
++        self.origin = self.active
++        return True
++
++    @property
++    def sample_index(self):
++        # Revisit the same two positions in both modes. Moving to the
++        # next two can systematically miss a hot phase.
++        if self.probing:
++            return self._recent_positions[len(self.samples) % 2]
++        return self._next_position
++
++    def observe(self, ratio, elapsed_ms, valid):
++        if self.probing:
++            return self._probe(ratio, elapsed_ms, valid)
++        # Advance even on a rejected check to avoid pinning a bad ordinal.
++        position = self._next_position
++        self._next_position += 1
++        if not valid:
++            self.changed_samples = 0
++            return
++        self._recent_positions.append(position)
++        self.checks += 1
++        if self.anchor is None:
++            self.anchor = ratio
++        if self.cooldown:
++            self.cooldown -= 1
++            return
++        low = high = self.anchor
++        margin = max(0.10, 0.20 * (self.anchor - 1))
++        if self.load_range is not None:
++            low, high = self.load_range
++            margin = max(0.02 * self.anchor, high - low)
++        drift = low - ratio if self.active else ratio - high
++        if drift >= margin:
++            self.changed_samples += 1
++            self.quiet_checks = 0
++        else:
++            self.changed_samples = 0
++            self.quiet_checks += 1
++            if self.quiet_checks >= 8:
++                self.required_changes = 2
++        drifted = self.changed_samples >= self.required_changes
++        due = self.checks >= 2 and self.checks * self.check_interval >= self.period
++        if drifted or due:
++            self.checks = 0
++            self.origin = self.active
++            self.samples.clear()
++            self.attempts = 0
++            self.settling = False
++            return "probe_requested" if drifted else "periodic_probe_requested"
++
++    def _probe(self, ratio, elapsed_ms, valid):
++        self.attempts += 1
++        if valid:
++            if self.settling:
++                self.settling = False
++            else:
++                self.samples.append((ratio, elapsed_ms))
++                if len(self.samples) == 2:
++                    self.active = not self.origin
++                    self.settling = True
++                elif len(self.samples) == 4:
++                    return self._decide(ratio)
++        # The early comparison has no spare slots for invalid steps.
++        if self.attempts >= 10 or (not valid and self.early_probe_step is not None):
++            return self._decide(ratio if valid else self.anchor)
++
++    def _decide(self, ratio):
++        # Pair the two observations by position across modes. A different
++        # logical load makes the timing comparison inconclusive.
++        gains = []
++        for first, second in zip(self.samples[:2], self.samples[2:]):
++            if abs(first[0] - second[0]) > 0.1 * min(first[0], second[0]):
++                break
++            base, enabled = (second, first) if self.origin else (first, second)
++            gains.append((base[1] - enabled[1]) / base[1])
++        self.active = self.origin
++        agreed = len(gains) == 2 and (min(gains) >= self.min_speedup or max(gains) < self.min_speedup)
++        if agreed:
++            self.active = min(gains) >= self.min_speedup
++            loads = [load for load, _ in self.samples]
++            if self.early_probe_step is not None:
++                # One early comparison does not establish a narrow steady
++                # range. Returning to the calibration load must not re-arm
++                # a probe, whichever mode won.
++                bound = min if self.active else max
++                self.anchor = bound(self.anchor, median(loads))
++            else:
++                self.load_range = (min(loads), max(loads))
++                self.anchor = median(loads)
++            self.retried = False
++        elif self.retried:
++            self.anchor = ratio
++            self.load_range = None
++            self.retried = False
++        else:
++            self.retried = True
++            self.cooldown = 4
++        if self.active != self.origin:
++            self.period = self._INITIAL_PERIOD
++            self.required_changes = 2
++        elif not self.retried:
++            # Keep one quick retry. Repeated drift without a new winner
++            # must not keep training in continuous A/B comparisons.
++            self.period = min(2 * self.period, self._MAX_PERIOD)
++            if self.changed_samples >= self.required_changes:
++                self.required_changes *= 2
++        if agreed and self.early_probe_step is not None:
++            # This replaced the first periodic probe. Do not pull all later
++            # probes forward too. Sustained drift can still interrupt the wait.
++            self.period += self._INITIAL_PERIOD
++        self.early_probe_step = None
++        self.origin = None
++        self.changed_samples = 0
++        return "probe_decided" if agreed else "probe_inconclusive"
+diff --git a/3rdparty/Megatron-LM/megatron/core/distributed/distributed_data_parallel.py b/3rdparty/Megatron-LM/megatron/core/distributed/distributed_data_parallel.py
+--- a/3rdparty/Megatron-LM/megatron/core/distributed/distributed_data_parallel.py
++++ b/3rdparty/Megatron-LM/megatron/core/distributed/distributed_data_parallel.py
+@@ -642,9 +642,14 @@
+                 param.grad = None
+ 
+                 if self.ddp_config.overlap_grad_reduce:
+-                    self.param_to_bucket_group[param].register_grad_ready(
+-                        param, self.force_all_reduce
+-                    )
++                    group = self.param_to_bucket_group[param]
++                    # Keep normal gradient accumulation above. Only delay the
++                    # ready notification while this master awaits replica grads.
++                    pending = getattr(param, '_ultraep_pending_ready', None)
++                    if pending is None:
++                        group.register_grad_ready(param, self.force_all_reduce)
++                    elif group.is_last_microbatch:
++                        pending.append((group, param, self.force_all_reduce))
+ 
+         return hook
+ 
+diff --git a/3rdparty/Megatron-LM/megatron/core/transformer/moe/moe_layer.py b/3rdparty/Megatron-LM/megatron/core/transformer/moe/moe_layer.py
+--- a/3rdparty/Megatron-LM/megatron/core/transformer/moe/moe_layer.py
++++ b/3rdparty/Megatron-LM/megatron/core/transformer/moe/moe_layer.py
+@@ -911,6 +911,11 @@
+ 
+             return output, mlp_bias
+ 
++        # Wrap the complete MoE computation inside the selective checkpoint.
++        wrap_forward = getattr(self, "_ultraep_wrap_forward", None)
++        if wrap_forward is not None:
++            custom_forward = wrap_forward(custom_forward, hidden_states)
++
+         if self.config.moe_training_matches_inference and not InferenceMode.is_active():
+             return training_matches_inference_forward(
+                 self, custom_forward, hidden_states, intermediate_tensors, padding_mask, input_ids

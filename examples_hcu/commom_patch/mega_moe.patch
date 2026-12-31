@@ -48,10 +48,10 @@ index 0000000..ab88d58
 +"""Primus-Turbo MegaMoE backend for the MCore MoE megakernel interface."""
 diff --git a/3rdparty/Megatron-LM/megatron/core/transformer/moe/megakernel/megamoe/mega_moe.py b/3rdparty/Megatron-LM/megatron/core/transformer/moe/megakernel/megamoe/mega_moe.py
 new file mode 100644
-index 0000000..c0dc15e
+index 0000000..2eef5f7
 --- /dev/null
 +++ b/3rdparty/Megatron-LM/megatron/core/transformer/moe/megakernel/megamoe/mega_moe.py
-@@ -0,0 +1,88 @@
+@@ -0,0 +1,93 @@
 +# Copyright (c) 2026 Hygon Information Technology Co., Ltd.
 +# SPDX-License-Identifier: Apache-2.0
 +"""Primus-Turbo backend for native MCore MoE layers."""
@@ -89,6 +89,7 @@ index 0000000..c0dc15e
 +            raise TypeError("MegaMoE requires packed expert parameters")
 +        self.ep_group = ep_group
 +        self.topk = config.moe_router_topk
++        self.ultraep = None
 +        self.num_experts = config.num_moe_experts
 +        self._routed_experts = weakref.ref(routed_experts)
 +        self._shared_experts = weakref.ref(shared_experts) if shared_experts is not None else None
@@ -126,12 +127,16 @@ index 0000000..c0dc15e
 +        if padding_mask is not None:
 +            valid = valid & ~padding_mask.transpose(0, 1).reshape(-1, 1).bool()
 +        weights = probs.gather(-1, indices).masked_fill(~valid, 0).float().contiguous()
-+        indices = indices.masked_fill(~valid, -1).contiguous()
 +
 +        experts = self._routed_experts()
 +        # Invoke the actual parameter owner's forward so DDP waits for each gather.
-+        state = self.stage1(x.to(torch.bfloat16), indices, weights, experts.linear_fc1(), self.ep_group)
-+        output = self.stage2(*state, indices, weights, experts.linear_fc2(), self.ep_group)
++        if self.ultraep is not None:
++            # UltraEP scatters logical IDs. Keep valid indices and zero weights for padding.
++            output = self.ultraep(x.to(torch.bfloat16), indices, weights, experts.linear_fc1(), experts.linear_fc2())
++        else:
++            indices = indices.masked_fill(~valid, -1).contiguous()
++            state = self.stage1(x.to(torch.bfloat16), indices, weights, experts.linear_fc1(), self.ep_group)
++            output = self.stage2(*state, indices, weights, experts.linear_fc2(), self.ep_group)
 +        output = output.reshape_as(hidden_states).to(hidden_states.dtype)
 +        if self._shared_experts is not None:
 +            output = output + self._shared_experts()(hidden_states)
